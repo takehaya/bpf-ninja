@@ -11,7 +11,7 @@
 //
 // Any other MD type is rejected. The inner protocol follows the
 // context headers and is named by next_proto (RFC 8300 §2.2:
-// 1 = IPv4, 2 = IPv6, 3 = Ethernet, 5 = MPLS); those edges are
+// 1 = IPv4, 2 = IPv6, 3 = Ethernet, 4 = NSH, 5 = MPLS); those edges are
 // declared in the child protocols' files.
 
 // NSH MD types (RFC 8300 §2.2): 1 has four fixed context words, 2 has
@@ -42,12 +42,13 @@ header nsh_md1_h {
 }
 
 // NSH is carried directly over Ethernet (EtherType 0x894F), under
-// VLAN/QinQ with the same EtherType, and over GRE, whose protocol_type
-// carries the payload EtherType.
+// VLAN/QinQ with the same EtherType, and over GRE or Geneve.
 const bit<16> KUNAI_NSH_ETH_ETHERTYPE     = 0x894F;
 const bit<16> KUNAI_NSH_VLAN_ETHERTYPE    = 0x894F;
 const bit<16> KUNAI_NSH_QINQ_ETHERTYPE    = 0x894F;
 const bit<16> KUNAI_NSH_GRE_PROTOCOL_TYPE = 0x894F;
+const bit<16> KUNAI_NSH_GENEVE_PROTOCOL_TYPE = 0x894F;
+const bit<8>  KUNAI_NSH_NSH_NEXT_PROTO = 4;
 
 parser NshParser(packet_in pkt,
                  out nsh_h     hdr,

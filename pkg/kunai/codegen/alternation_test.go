@@ -228,3 +228,70 @@ func TestGenAlternationRejectsDivergedChainEndSelfEdge(t *testing.T) {
 		})
 	}
 }
+
+func TestGenAlternationDivergedNoCheckMember(t *testing.T) {
+	innerEthSpec := newSpec("eth", "eth_h",
+		vocab.Field{Name: "dst", Bits: 48},
+		vocab.Field{Name: "src", Bits: 48},
+		vocab.Field{Name: "ethertype", Bits: 16},
+	)
+	mplsSpec := newSpec("mpls", "mpls_h", vocab.Field{Name: "stack", Bits: 32})
+	mplsFromEth := &vocab.DispatchConst{
+		Type: vocab.DispatchField, Name: "KUNAI_MPLS_ETH_ETHERTYPE",
+		Parent: "eth", FieldName: "ethertype", Bits: 16, Value: 0x8847,
+	}
+	ethFromVlan := &vocab.DispatchConst{
+		Type: vocab.DispatchField, Name: "KUNAI_ETH_VLAN_ETHERTYPE",
+		Parent: "vlan", FieldName: "ethertype", Bits: 16, Value: 0x6558,
+	}
+	ethFromMpls := &vocab.DispatchConst{
+		Type: vocab.DispatchNoCheck, Name: "KUNAI_ETH_MPLS_NO_CHECK",
+		Parent: "mpls", Bool: true,
+	}
+
+	build := func(firstNoCheck, noCheckVal bool) *ir.Program {
+		nc := *ethFromMpls
+		nc.Bool = noCheckVal
+		vlanAlt := &ir.LayerInstance{LayerPos: 1, Spec: vlanSpecForChain, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: vlanFromEthConst}}
+		mplsAlt := &ir.LayerInstance{LayerPos: 1, Spec: mplsSpec, Dispatch: &ir.DispatchChoice{Type: vocab.DispatchField, Const: mplsFromEth}}
+		alts := []*ir.LayerInstance{vlanAlt, mplsAlt}
+		consts := []*vocab.DispatchConst{ethFromVlan, &nc}
+		if firstNoCheck {
+			alts = []*ir.LayerInstance{mplsAlt, vlanAlt}
+			consts = []*vocab.DispatchConst{&nc, ethFromVlan}
+		}
+		eth := &ir.LayerInstance{LayerPos: 0, Spec: ethSpec}
+		group := &ir.LayerInstance{LayerPos: 1, Alternation: alts}
+		child := &ir.LayerInstance{
+			LayerPos: 2,
+			Spec:     innerEthSpec,
+			Dispatch: &ir.DispatchChoice{
+				Type:          consts[0].Type,
+				Const:         consts[0],
+				AltConsts:     consts,
+				IsAltDiverged: true,
+			},
+		}
+		return &ir.Program{Layers: []*ir.LayerInstance{eth, group, child}}
+	}
+
+	for _, firstNoCheck := range []bool{false, true} {
+		out, err := Gen(build(firstNoCheck, true), Capabilities{})
+		if err != nil {
+			t.Fatalf("Gen(firstNoCheck=%v): %v", firstNoCheck, err)
+		}
+		sawDone := false
+		for _, ins := range out.Main {
+			if strings.HasPrefix(ins.Symbol(), "dsl_altdisp_done_") {
+				sawDone = true
+			}
+		}
+		if !sawDone {
+			t.Errorf("firstNoCheck=%v: expected dsl_altdisp_done landing", firstNoCheck)
+		}
+	}
+
+	if _, err := Gen(build(false, false), Capabilities{}); err == nil {
+		t.Fatal("expected error when diverged NO_CHECK const has Bool=false")
+	}
+}

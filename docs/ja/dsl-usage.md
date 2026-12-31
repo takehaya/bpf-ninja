@@ -52,18 +52,18 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 | `eth` | Ethernet II | DIX 形式、14 byte |
 | `ipv4`、`ipv6` | L3 | `ipv4`、`ipv6`、`srv6` の後ではプロトコル番号（4 または 41）、`mpls`、`gtp`、`udp`、`esp` の後では version で IPv4 と IPv6 を識別します。 |
 | `tcp`、`udp` | L4 | |
-| `icmp`、`icmp6` | type/code のフィルタや型別の aux ヘッダ (`echo_req` / `echo_rep`、ICMPv4 の `unreach` / `redirect`、ICMPv6 の `ptb` / `ns` / `na` / `ra`) に使えます。 | `icmp6[ns.target == fe80::1]` や `icmp[echo_req.id == 0x1234]` のように参照できます。8 バイトのヘッダーに続く引用パケットを読めるのは `icmp/ipv4`（タイプ 3 と 5）と `icmp6/ipv6`（タイプ 2）だけです。 |
+| `icmp`、`icmp6` | タイプ、コード、メッセージ別の aux ヘッダーを読めます。`echo_req`、`echo_rep`、`param` は共通です。ICMPv4 には `unreach` と `redirect`、ICMPv6 には `ptb`、`ns`、`na`、`ra` もあります。 | `icmp/ipv4`（タイプ 3、5、11、12）と `icmp6/ipv6`（タイプ 1〜4）は 8 バイトのヘッダーに続く引用パケットを読みます。Echo の ID は `icmp[echo_req.id == 0x1234]`、NDP のターゲットは `icmp6[ns.target == fe80::1]` で指定できます。 |
 | `vlan`、`qinq` | 802.1Q / 802.1ad | `qinq` は `eth/qinq/qinq` や `eth/vlan/qinq` のように重ねて書けます。 |
 | `cw` | EoMPLS Control Word | |
-| `mpls` | label stack です。詳細は後で説明します。 | |
-| `gre`、`vxlan`、`geneve` | encapsulation | VXLAN では `vxlan/eth/ipv4` と書きます。`geneve/ipv4` は `protocol_type` が 0x0800、`geneve/ipv6` は 0x86DD の場合に一致します。 |
+| `mpls` | ラベルスタック（詳細は後述） | `ipv4`、`ipv6`、`srv6`、`ah` の直後ではプロトコル番号 137、`udp/mpls` では宛先ポート 6635、`geneve/mpls` では `protocol_type` 0x8847 に一致します。 |
+| `gre`、`vxlan`、`geneve` | encapsulation | `udp/gre` は宛先ポート 4754 に一致します。VXLAN では `vxlan/eth/ipv4` と書きます。Geneve の `protocol_type` が 0x6558 なら `geneve/eth`、0x0800 なら `geneve/ipv4`、0x86DD なら `geneve/ipv6` と書きます。 |
 | `esp` | IPsec ESP (IPv4 / IPv6 / AH / SRH の protocol 50、または UDP 4500 の NAT-T) | 平文の固定 8 B (`spi`、`seq`) だけを読みます。UDP 4500 で IKEv2 Non-ESP Marker を除外するには `esp[spi != 0]` を使います。中身が暗号化されている場合、chain は `esp` で終えます。暗号化しないトンネルは `esp/ipv4` と `esp/ipv6` で読めます（[暗号化しない ESP](#暗号化しない-esp)）。 |
 | `gtp` | GTP-U (固定 8 B + E/S/PN flag で optional 4 B + ext header 列) | |
 | `srv6` | SRH (固定 8 B + segment list) です。segment list は `srv6.segments[N]` で aux header stack として参照できます。 | |
 | `pfcp` | PFCP (UDP 8805) です。固定 4 B の後に、S flag によって node 形式 (`pfcp.node`、4 B) か session 形式 (`pfcp.sess`、SEID 付き 12 B) の aux header が続きます。IE は解析しません。 | |
 | `sctp` | SCTP です。共通ヘッダ 12 B と、最初の chunk の header (`sctp.chunk`、4 B) を読みます。2 つ目以降の chunk は読みません。 | |
 | `arp` | IPv4 の ARP (28 B、eth / vlan / qinq の ethertype 0x0806) です。hlen = 6 かつ plen = 4 でなければ reject します。htype と ptype は検査しません。 | |
-| `nsh` | NSH (base + service path header の 8 B) です。MD type 1 は context 16 B を `nsh.md1` で読めます。MD type 2 は length 分の TLV を読み飛ばします。next_proto によって ipv4 / ipv6 / eth / mpls へ進みます。 | |
+| `nsh` | NSH (base + service path header の 8 B) です。MD type 1 は context 16 B を `nsh.md1` で読めます。MD type 2 は length 分の TLV を読み飛ばします。 | `geneve/nsh` は `protocol_type` 0x894F に一致します。`next_proto` に応じて IPv4 (1)、IPv6 (2)、Ethernet (3)、次の NSH (4)、MPLS (5) へ進みます。 |
 | `erspan` | GRE 上の ERSPAN type II (0x88BE) / III (0x22EB) です。GRE の sequence-number bit が必須で、type I は対象外です。共通 4 B の後に `erspan.v2` (4 B) か `erspan.v3` (8 B、O bit で subheader 8 B をスキップ) を読みます。type III は FT = 0 の Ethernet のみ対象です。 | |
 | `igmp` | IGMP v2 / v3 の共通 8 B (`type`, `max_resp_code`, `checksum`, `group`) です。v3 report では `max_resp_code` を Flags として読みます。v3 report の group record と v3 query の拡張部は読みません。 | |
 | `ah` | IPsec AH (IPv4 / IPv6 / SRH の protocol 51) です。固定 12 B (`next_header`、`payload_len`、`reserved`、`spi`、`seq`) を読み、ICV の `(payload_len - 1) * 4` B を読み飛ばします。暗号化されないので、`eth/ipv4/ah/tcp` のように次の layer へ進めます。 | tunnel mode は `eth/ipv4/ah/ipv4/tcp` と書きます。`ah` の直後に `ah` は書けません。 |
@@ -94,6 +94,16 @@ UDP の直後ではポート番号に関係なく IP バージョンを調べま
 - version が 0 (`long.version == 0`) のパケットは Version Negotiation です。このとき `long_type` はパケットの種類を表しません。
 - v1 と v2 が定める connection ID の 20 byte の上限は検査しません。`quic.scid.len` より後ろは読まないので、送信元 connection ID の途中で終わるパケットにも一致します。
 
+#### ICMP エラーが引用するパケット
+
+元のパケットの宛先でエラーを絞り込むには、内側の IP ヘッダーを指定します。
+例えば、192.0.2.1 宛ての traceroute に対する Time Exceeded 応答は `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` で抽出できます。
+表に挙げたエラーのタイプでは、キャプチャしたパケットに ICMP メッセージの先頭から少なくとも 8 バイトが必要です。
+IPv4 の全長や IPv6 のペイロード長を参照しないため、リンク層のパディングも数えます。
+例えば、4 バイトの Time Exceeded メッセージでも、直後に Ethernet のパディングが 4 バイト以上残っていれば `icmp[type == 11]` に一致します。
+
+Parameter Problem の場合、`icmp.param.pointer`（8 ビット）と `icmp6.param.pointer`（32 ビット）は、元のパケットの先頭から問題の箇所までのバイト数を表します。
+
 #### 暗号化しない ESP
 
 `esp/ipv4` と `esp/ipv6` は、認証だけを行い暗号化しない ESP トンネル（NULL encryption、RFC 2410）の内側を読みます。
@@ -115,10 +125,10 @@ Linux の AES-GCM では先頭の数バイトがトンネルごとに固定な�
 |---|---|
 | (なし) | 必ず 1 回 |
 | `?` | 0 または 1 回 (optional) |
-| `+` | 1 回以上です。固定長 layer は bpf_loop で展開します。self edge を持つ parser-machine の layer (ipv4、ipv6) は、`<PROTO>_MAX_DEPTH` 個まで instance ごとに parser を展開し、その数は ipv4 が 8、ipv6 が 4 です。 |
+| `+` | 1 回以上です。固定長 layer は bpf_loop で展開します。self edge を持つ parser-machine の layer は instance ごとに parser を展開します。上限の `<PROTO>_MAX_DEPTH` は ipv4 と nsh が 8、ipv6 が 4 です。 |
 | `*` | 0 回以上で、先頭を peek して該当しなければスキップします。上限は `+` と同じです。 |
 | `{n}` | ちょうど n 回で、静的にアンロールし、`{n,n}` と等価です。chain-end 信号を持たない proto で `{1,1}` ≡ `1` であることは、`spec/lean/Kunai/Laws.lean` の `one_eq_range_layer` として Lean で保証しています。mpls では `{1,1}` がスタックの終端も要求します。 |
-| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6) は m≤8 まで書け、instance ごとに parser が動作します。 |
+| `{n,m}` | n〜m 回です。固定長 layer は m≤4 なら静的にアンロールし、それより大きければ bpf_loop を使います。self edge を持つ parser-machine の layer (ipv4、ipv6、nsh) は m≤8 まで書け、instance ごとに parser が動作します。 |
 | `{n,}` | n 回以上です。上限は `+` と同じで、n が `<PROTO>_MAX_DEPTH` を超える式は型エラーになります。 |
 
 - `{n,m}` で明示した m は `<PROTO>_MAX_DEPTH` に制限されません。`<PROTO>_MAX_DEPTH` が上限になるのは `+`、`*`、`{n,}` だけです。
@@ -528,7 +538,11 @@ codegen が enforce する MVP 制約は次のとおりです。
 - 各 alt には親からの Field dispatch const が必要で、NoCheck dispatch の alt は置けません。
 - ネストした alt group は flatten され、`(a|b|c|d)` と等価に扱われます。
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります。
-- alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように field が異なる場合も、alt ごとの dispatch (diverged dispatch) として動きます。
+- alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように検査が異なる場合や、片方が `NO_CHECK` の場合も、alt ごとの dispatch (diverged dispatch) として動きます。
+
+`mpls` のようにヘッダーのビットでスタックの終端を判定するプロトコルは、`mpls` と別の親が混じる alternation の直後には置けません。
+選択肢ごとにフィルタを分けてください。
+例えば、`eth/ipv4/udp/(geneve|mpls)/mpls+` は `eth/ipv4/udp/geneve/mpls+` と `eth/ipv4/udp/mpls/mpls+` に分けます。
 
 alternation は親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
 
@@ -571,8 +585,14 @@ sudo bpf-ninja -i veth0 "eth/(vlan|qinq)/ipv4/tcp"
 # MPLS スタック (s-bit で終端、IPv4 ペイロード)
 sudo bpf-ninja -i veth0 "eth/mpls+/ipv4/tcp"
 
+# MPLS over UDP の内側で TCP 宛先ポート 443 に一致
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/mpls+/ipv4/tcp[dport == 443]"
+
 # VXLAN inner Ethernet/IP/TCP
 sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
+
+# Geneve 内の Ethernet フレームを内側の IPv4 宛先で絞る
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/geneve/eth/ipv4[dst == 10.0.0.1]"
 
 # GTP-U inner IP, ラベル付き outer/inner
 sudo bpf-ninja -i veth0 \

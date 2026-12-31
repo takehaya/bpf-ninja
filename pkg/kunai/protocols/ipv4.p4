@@ -95,9 +95,9 @@ const bool KUNAI_IPV4_GTP_NO_CHECK  = true;
 const bool KUNAI_IPV4_UDP_NO_CHECK  = true;
 const bool KUNAI_IPV4_ESP_NO_CHECK  = true;
 
-// Only Destination Unreachable and Redirect consume the second word
-// before the quoted IPv4 packet in IcmpParser.
-const bool KUNAI_IPV4_ICMP = icmp.type == 3 || icmp.type == 5;
+// These errors quote an IPv4 packet after the second word (spec D-073).
+const bool KUNAI_IPV4_ICMP = icmp.type == 3 || icmp.type == 5 ||
+                             icmp.type == 11 || icmp.type == 12;
 
 // Under NSH, next_proto 1 names IPv4 (RFC 8300 §2.2).
 const bit<8>  KUNAI_IPV4_NSH_NEXT_PROTO = 1;

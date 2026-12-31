@@ -181,7 +181,7 @@ const bool KUNAI_ERSPAN_GRE = (gre.flags & 0x1000) == 0x1000
 - In `const bool KUNAI_<SELF>_<PARENT> = <expr>;`, you can use `==`, `!=`, `<`, `<=`, `>`, `>=`, `&`, `&&`, `||`, `!`, and `()`. It supports byte-aligned 8/16/24/32-bit parent primary fields and sub-byte fields inside a 4-byte window.
 - Operator precedence follows P4-16, where `&` binds tighter than comparisons. The loader normalizes expressions to DNF (at most 64 clauses) and rejects unsatisfiable or always-true expressions. Use `NO_CHECK` for an unconditional edge.
 - With several parents, declare a separate const for each parent, one per line as above, even when the condition is the same.
-- A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the clauses and parent-tail bit positions and widths agree across alternatives, the codegen emits a single check. If the checks differ, the matched alternative selects a parent field check or a probe of the child (§5.2).
+- A layer right after an alternation such as `(ipv4|ipv6)/tcp` needs one dispatch const for each alternative. If the clauses and parent-tail bit positions and widths agree across alternatives, the codegen emits a single check. If the checks differ, the matched alternative selects a parent field check, a probe of the child, or no check (§5.2).
 
 ### 5.2 NoCheck dispatch
 
@@ -730,7 +730,7 @@ Finally, the errors from the resolver and codegen when a DSL expression is compi
 |---|---|
 | `no dispatch constant for "foo" under "udp"` | Check which parents `foo` can follow, including when an optional layer is absent. To allow `udp/foo`, declare `KUNAI_FOO_UDP_<FIELD>`, `KUNAI_FOO_UDP` or `KUNAI_FOO_UDP_NO_CHECK` in `foo.p4` (§5.4). |
 | `repeated foo needs a dispatch constant under itself` | A quantifier that can repeat two or more times (`+`, `*`, `{n,m}` with an upper bound of 2 or more) needs a self-dispatch. Declare `KUNAI_FOO_FOO_*` as §5.3 and spec D-037 describe. A protocol without a self-dispatch can take at most `?` |
-| `alternation alts disagree on dispatch for "tcp"` | The checks differ and one branch has plain NoCheck. Use a parent field or a child parser that can identify the header on that branch. |
+| `"mpls" after the alternation (vlan\|mpls) mixes a self edge with other parents` | A protocol with `CHAIN_END` follows an alternation that mixes the same protocol with another parent. Write one filter per alternative. |
 | `parser machine P self-loop depth N exceeds cap M` / `multi-state self-loop depth N exceeds cap M` | Lower `<SELF>_MAX_DEPTH` (default 8). A single-state self-loop allows up to 32. A multi-state loop such as a TLV walk iterates `MAX_DEPTH` + 1 times against a cap of 64, so `MAX_DEPTH` can be at most 63 |
 | `state "S" of P loops on itself and also transitions to state "T"` / `loops on itself with counter operations or pkt.advance` | The bpf_loop walk of a single-state self-loop replays only the extracts and the transition. Limit the state to extracts and a select on an extracted field or on `pkt.lookahead`, targeting itself, accept or reject; the next layer dispatches after accept. No loop form exits to another state. For a counter or `pkt.advance`, use the TLV walk of §7.7 or the ParserCounter walk of §7.8 |
 | `chain "foo" max iterations N exceeds verifier-safe cap 32` | `foo+` / `foo*` iterate `<SELF>_MAX_DEPTH` times, and the limit is 32. Lower `<SELF>_MAX_DEPTH`, or make the bound explicit with `foo{n,m}` |

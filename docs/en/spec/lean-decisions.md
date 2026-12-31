@@ -385,6 +385,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Proposed
 - Reflected in: `pkg/kunai/protocols/nsh.p4` and `KUNAI_*_NSH_NEXT_PROTO` in `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4`, vectors `nsh-*`
 - D-070 retains the MD type check on declared edges. It cannot authorize another parent.
+- See D-072 for `geneve/nsh` and `nsh/nsh`.
 
 ## D-044: the ERSPAN vocabulary
 - Question: should ERSPAN type II and type III (over GRE) be one protocol or two? How should the platform-specific subheader of type III (the O bit) be handled?
@@ -548,6 +549,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
 - See D-070 for the quoted IPv4 packet after types 3 and 5.
+- See D-073 for the other error types that carry a quoted packet.
 
 ## D-062: ICMPv6 aux headers
 - Question: `icmp6` previously exposed only the 4-byte common header, leaving Echo `id`/`seq`, Packet Too Big `mtu`, and NDP (NS / NA / RA) target addresses and flags unreachable.
@@ -557,6 +559,7 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - Status: Decided
 - Reflected in: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
 - See D-070 for the quoted IPv6 packet after Packet Too Big.
+- See D-073 for the other error types that carry a quoted packet.
 
 ## D-063: IPsec NAT-T over UDP (`udp` → `esp`)
 - Question: RFC 3948 multiplexes ESP and IKEv2 (whose leading 4-byte Non-ESP Marker is zero) over UDP port 4500.
@@ -621,6 +624,8 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Consequences** IP and SRv6 use protocol numbers 4 and 41. LLC selects IPv4 by both SAPs and UI control. Geneve selects IP by `protocol_type`. MPLS, GTP-U and direct UDP use explicit `NO_CHECK` edges for both IP versions. Only ICMP types 3 and 5 and ICMPv6 type 2 consume the second word before a quoted IP packet. VXLAN carries Ethernet.
 - **Status** Decided
 - **Reflected in** `ProtocolSpec.SelectDispatch`, `Eval/Check.lean` `checkEdge`, `Eval/Layer.lean` `dispatch`, vectors `edge-*` and `*-under-mpls-*`.
+- See D-073 for the other error types that carry a quoted packet.
+- See D-074 for Ethernet under Geneve.
 
 ## D-071: IP inside ESP without encryption (`esp` → `ipv4` / `ipv6`)
 - **Question** ESP with NULL encryption (RFC 2410) carries a readable inner packet in tunnel mode, but its header names neither the encryption nor the payload protocol. `next_header` is in the trailer, behind a payload and in front of an ICV of unknown length.
@@ -628,6 +633,31 @@ One entry per open point, numbered `D-NNN`. Each entry records the question, the
 - **Consequences** Ciphertext matches `esp/ipv4` when its first byte reads as version 4 with an IHL of 5 or more, 11 of 256 values, and `esp/ipv6` for 16 of 256. These are odds per packet for a random IV (AES-CBC). The AES-GCM IV on Linux is a per-SA salt XORed with the sequence number, so its first bytes stay constant and either all packets of an SA match or none. `esp[spi == N]` selects the security association. `where outer.total_length - inner.total_length < 80` rejects most ciphertext without the SPI. The 8-byte IV of ENCR_NULL_AUTH_AES_GMAC (RFC 4543) is not skipped.
 - **Status** Decided
 - **Reflected in** `pkg/kunai/protocols/{esp,ipv4,ipv6}.p4`, vectors `edge-esp*`, `typ-esp-tcp`.
+
+## D-072: NSH, MPLS and GRE encapsulation
+- **Question** Which parent fields identify NSH, MPLS and GRE on the wire?
+- **Decision** Geneve carries the EtherType for NSH (0x894F) or MPLS (0x8847). NSH `next_proto` 4 selects another NSH (RFC 8300 §2.2). Protocol 137 selects MPLS (RFC 4023) after IPv4, IPv6, SRv6 or AH. UDP destination ports 6635 (RFC 7510) and 4754 (RFC 8086) select MPLS and GRE respectively.
+- **Consequences** Each pair uses one field constant in the child (D-070). Repeated NSH headers use the same field check after each context (D-037).
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/{nsh,mpls,gre}.p4`, vectors `tunnelEdgeVectors`.
+
+## D-073: Quoted packets in ICMP errors
+- **Question** Time Exceeded, Parameter Problem and ICMPv6 Destination Unreachable stopped at the common header. The quoted IP packet starts four bytes later.
+- **Decision** Read two words before `icmp/ipv4` for types 3, 5, 11 and 12 (RFC 792) and before `icmp6/ipv6` for types 1 through 4 (RFC 4443 §3). Skip the unused word with `pkt.advance(32)` as in the ERSPAN parser's fixed skip. Parameter Problem exposes `param.pointer` as 8 bits for ICMPv4 and 32 bits for ICMPv6.
+- **Consequences** ICMPv4 types 11 and 12 and ICMPv6 types 1, 3 and 4 now require 8 bytes from the start of the ICMP message in the captured packet, even for a filter such as `icmp[type == 11]`.
+  Kunai ignores the IPv4 total length and IPv6 payload length, so link-layer padding counts.
+  The header alone suffices if the filter ends at ICMP. The default branch still accepts 4 bytes.
+  For these newly recognized types, `icmp/ipv4[...]?` and `icmp6/ipv6[...]?` now treat the quoted packet as present.
+  A failed predicate rejects the packet where the filter previously treated the optional layer as absent.
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`, vectors `quoteVectors`, `icmp-default-other-type-4b` and `icmp6-default-other-type-4b`.
+
+## D-074: Ethernet under Geneve
+- **Question** `geneve/eth` used `NO_CHECK`, even though Geneve carries `protocol_type` to name its payload.
+- **Decision** A child checks the parent's payload-type field whenever the parent has one; `NO_CHECK` remains for parents without such a field. Require `geneve.protocol_type == 0x6558` (Transparent Ethernet Bridging, RFC 8926 §3.4) for `geneve/eth`, while `vxlan/eth` keeps `NO_CHECK`.
+- **Consequences** A Geneve packet whose `protocol_type` is not 0x6558 no longer matches `geneve/eth`, including direct IP payloads and senders that leave the field 0. A diverged dispatch after an alternation such as `udp/(vxlan|geneve)/eth` may now contain `NO_CHECK` members alongside checked members.
+- **Status** Decided
+- **Reflected in** `pkg/kunai/protocols/eth.p4`, `pkg/kunai/resolve/layer.go`, `pkg/kunai/codegen/codegen.go`, vectors `edge-geneve-eth*` and `edge-alt-*geneve*eth*`.
 
 ## Candidate issues on the Go side (not changed in this work)
 

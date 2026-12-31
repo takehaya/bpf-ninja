@@ -55,7 +55,7 @@ dispatch は親の層から子の層へ移るときの検査です。
 種類と DNF の条件節、および親末尾からのビット位置・幅がすべて一致すれば、1 つの検査で済む選択になり、`IsAltDiverged` は偽になります。
 一致しなければ `IsAltDiverged` を立て、codegen は一致した選択肢の番号で検査を選びます。
 たとえば `eth/(mpls|ipv4)/ipv4?` では、MPLS なら子の version を調べ、IPv4 なら親の protocol を調べます。
-検査のない NoCheck は、このように分岐ごとに検査が異なる場合には使えません。
+検査のない NoCheck の選択肢も混在でき、その分岐では境界の検査を出しません。
 
 alternation の入れ子は `flattenAltMembers` が平らにします。
 量化子の付いた内側の alternation は平らにせず、`checkChainShape` が拒みます。
@@ -183,7 +183,6 @@ resolver が返す典型的なメッセージは次のとおりです。
 | `no dispatch constant for "foo" under "udp"` | `foo.p4` で宣言した親の一覧と、どの層を省略すればこの組み合わせになるかが表示されます。各選択肢にも同じ規則を適用します。 |
 | `repeated foo needs a dispatch constant under itself` | 2 回以上繰り返せる量化子に、自分自身への dispatch がありません。 |
 | `chain depth N on vlan exceeds 32` | 層の繰り返しが `ChainCap` の 32 を超えました。 |
-| `alternation alts disagree on dispatch for "tcp" and at least one alt uses ... dispatch` | 選択肢ごとの検査が異なり、検査のない NoCheck が混じっています。 |
 | `label "x" collides with protocol name`、`duplicate label "x"` | label の名前が protocol 名と同じか、重複しています。 |
 | `protocol "ipv4" has 3 labeled instances; MVP supports up to 2` | 1 つの protocol に付けた label が多すぎます。 |
 | `unknown label or protocol "x"`、`protocol "x" is ambiguous` | where 節の field path の先頭を 1 つの層に特定できません。 |
@@ -209,6 +208,7 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 | メッセージの要旨 | 意味 |
 |---|---|
 | `alternation with N alts exceeds MVP cap 4` | 選択肢が `altCountCap` を超えました。 |
+| `"mpls" after the alternation (vlan\|mpls) mixes a self edge with other parents` | chain-end のルールを持つ層が、同じ protocol と別の親を混ぜた alternation の直後にあります。選択肢ごとにフィルタを分けてください。 |
 | `{1,9} on "ipv4" unrolls to 9 parser machines, more than the 8 supported` | parser machine の層の繰り返しが `staticMachineChainCap` を超えました。 |
 | `parser machine P self-loop depth N exceeds cap M`、`multi-state self-loop depth N exceeds cap M` | parser machine の loop の反復が上限を超えました。 |
 | `callback "..." has N branch instructions (threshold 64)` | bpf_loop の callback の分岐が `callbackBranchThreshold` を超えました。 |

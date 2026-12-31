@@ -22,8 +22,18 @@ const bit<16> KUNAI_MPLS_QINQ_ETHERTYPE = 0x8847;
 // Under NSH, next_proto 5 names MPLS (RFC 8300 §2.2).
 const bit<8>  KUNAI_MPLS_NSH_NEXT_PROTO = 5;
 
-// Under GRE, protocol type 0x8847 names MPLS unicast (RFC 4023).
-const bit<16> KUNAI_MPLS_GRE_PROTOCOL_TYPE = 0x8847;
+// GRE and Geneve carry the MPLS unicast EtherType.
+const bit<16> KUNAI_MPLS_GRE_PROTOCOL_TYPE    = 0x8847;
+const bit<16> KUNAI_MPLS_GENEVE_PROTOCOL_TYPE = 0x8847;
+
+// MPLS-in-IP (RFC 4023), including after SRv6 or AH.
+const bit<8> KUNAI_MPLS_IPV4_PROTOCOL    = 137;
+const bit<8> KUNAI_MPLS_IPV6_NEXT_HEADER = 137;
+const bit<8> KUNAI_MPLS_SRV6_NEXT_HEADER = 137;
+const bit<8> KUNAI_MPLS_AH_NEXT_HEADER   = 137;
+
+// MPLS-in-UDP (RFC 7510).
+const bit<16> KUNAI_MPLS_UDP_DPORT = 6635;
 
 // In a PPPoE session, PPP protocol 0x0281 names MPLS unicast
 // (RFC 3032 §4.3).

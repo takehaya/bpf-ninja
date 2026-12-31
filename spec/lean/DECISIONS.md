@@ -383,6 +383,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 提案中
 - 反映先: `pkg/kunai/protocols/nsh.p4` と `eth.p4` / `ipv4.p4` / `ipv6.p4` / `mpls.p4` の `KUNAI_*_NSH_NEXT_PROTO`, vectors `nsh-*`
 - D-070 でも宣言した組み合わせで MD type を検査する。この検査だけではほかの親を許可できない。
+- `geneve/nsh` と `nsh/nsh` は D-072 を参照。
 
 ## D-044: ERSPAN の vocab
 - 論点: ERSPAN type II と type III (GRE 上) を 1 つの protocol にするか 2 つにするか。type III の platform-specific subheader (O bit) をどう扱うか。
@@ -546,6 +547,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/icmp.p4`, vectors `icmp-aux-*`, `icmp-default-other-type-4b`
 - タイプ 3 と 5 に続く引用 IPv4 パケットは D-070 を参照。
+- 引用パケットを読むほかのエラーのタイプは D-073 を参照。
 
 ## D-062: ICMPv6 の aux ヘッダ
 - 論点: 既存の `icmp6` は先頭 4 byte のみで、Echo の `id`/`seq`、Packet Too Big の `mtu`、NDP (NS / NA / RA) の `target` (128 bit) やフラグが参照できなかった。
@@ -555,6 +557,7 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - 状態: 決定
 - 反映先: `pkg/kunai/protocols/icmp6.p4`, vectors `icmp6-aux-*`, `icmp6-default-other-type-4b`
 - Packet Too Big に続く引用 IPv6 パケットは D-070 を参照。
+- 引用パケットを読むほかのエラーのタイプは D-073 を参照。
 
 ## D-063: UDP 上の IPsec NAT-T (`udp` → `esp`)
 - 論点: RFC 3948 の IPsec NAT-Traversal は UDP port 4500 上で ESP と IKEv2 (先頭 4 byte が 0 の Non-ESP Marker) を多重化する。
@@ -619,6 +622,8 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **帰結** IP と SRv6 はプロトコル番号 4 と 41、LLC は両 SAP と UI の制御値、Geneve は `protocol_type` で内側の IP を識別する。LLC 直下は IPv4 だけを扱う。MPLS、GTP-U、UDP 直下の IPv4 と IPv6 には `NO_CHECK` を宣言する。引用した IP の直前まで 2 語目を読むのは ICMP のタイプ 3 と 5、ICMPv6 のタイプ 2 だけである。VXLAN は Ethernet を運ぶ。
 - **状態** 決定
 - **反映先** `ProtocolSpec.SelectDispatch`、`Eval/Check.lean` の `checkEdge`、`Eval/Layer.lean` の `dispatch`、vectors `edge-*`、`*-under-mpls-*`。
+- 引用パケットを読むほかのエラーのタイプは D-073 を参照。
+- Geneve 直下の Ethernet は D-074 を参照。
 
 ## D-071: 暗号化しない ESP の中の IP (`esp` → `ipv4` / `ipv6`)
 - **論点** NULL encryption (RFC 2410) の ESP は、トンネルモードなら内側のパケットを読める。しかし ESP のヘッダーには暗号の種類も中身のプロトコルも書かれていない。`next_header` は末尾にあり、その後ろの ICV の長さも分からない。
@@ -626,6 +631,31 @@ vector id は `Kunai/Vectors/*.lean` を指します。
 - **帰結** 暗号文の先頭 1 byte が version 4、IHL 5 以上と読めれば `esp/ipv4` に一致する (256 通りのうち 11)。`esp/ipv6` は 256 通りのうち 16 である。IV が乱数の AES-CBC では、これはパケットごとの確率になる。Linux の AES-GCM の IV は SA ごとの salt と sequence number の XOR なので、先頭の byte が変わらず、SA の全パケットが一致するか、1 つも一致しないかになる。`esp[spi == N]` でセキュリティアソシエーションを絞れる。SPI が分からなければ `where outer.total_length - inner.total_length < 80` で大半を除ける。ENCR_NULL_AUTH_AES_GMAC (RFC 4543) の 8 byte の IV は読み飛ばさない。
 - **状態** 決定
 - **反映先** `pkg/kunai/protocols/{esp,ipv4,ipv6}.p4`, vectors `edge-esp*`, `typ-esp-tcp`。
+
+## D-072: NSH、MPLS、GRE のカプセル化
+- **論点** NSH、MPLS、GRE を親のどのフィールドで識別するか。
+- **決定** Geneve では EtherType で NSH (0x894F) と MPLS (0x8847) を識別する。NSH の `next_proto` が 4 なら次の NSH に進む (RFC 8300 §2.2)。IPv4、IPv6、SRv6、AH の直後ではプロトコル番号 137 が MPLS を表す (RFC 4023)。UDP の宛先ポートが 6635 なら MPLS (RFC 7510)、4754 なら GRE (RFC 8086) に進む。
+- **帰結** 組み合わせごとに子に定数を 1 つ宣言する (D-070)。NSH の繰り返しでも、コンテキストを読んだ後に同じフィールドを検査する (D-037)。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/{nsh,mpls,gre}.p4`、vectors `tunnelEdgeVectors`。
+
+## D-073: ICMP エラーが引用するパケット
+- **論点** Time Exceeded、Parameter Problem、ICMPv6 の Destination Unreachable では共通ヘッダーまでしか読んでいなかった。引用された IP パケットはその 4 バイト後に始まる。
+- **決定** `icmp/ipv4` はタイプ 3、5、11、12 (RFC 792)、`icmp6/ipv6` はタイプ 1〜4 (RFC 4443 §3) で 2 語目まで読んでから IP に進む。未使用の語は ERSPAN の固定長部分と同様に `pkt.advance(32)` で読み飛ばす。Parameter Problem では `param.pointer` を ICMPv4 は 8 ビット、ICMPv6 は 32 ビットで読む。
+- **帰結** ICMPv4 のタイプ 11、12 と ICMPv6 のタイプ 1、3、4 では、`icmp[type == 11]` のようなフィルタでも、キャプチャしたパケットに ICMP メッセージの先頭から 8 バイトが必要になる。
+  IPv4 の全長や IPv6 のペイロード長を参照しないため、リンク層のパディングも数える。
+  ICMP で終わるフィルタならヘッダーだけで一致する。既定の分岐は引き続き 4 バイトで受理する。
+  これらのタイプでは、`icmp/ipv4[...]?` と `icmp6/ipv6[...]?` が、従来は不在とみなしていた引用パケットを読み取る。
+  そのため、内側の IP ヘッダーが条件を満たさないとフィルタはパケットを拒否する。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/{icmp,icmp6,ipv4,ipv6}.p4`、vectors `quoteVectors`、`icmp-default-other-type-4b`、`icmp6-default-other-type-4b`。
+
+## D-074: Geneve 直下の Ethernet
+- **論点** Geneve にはペイロードの種類を表す `protocol_type` があるにもかかわらず、`geneve/eth` は `NO_CHECK` を使っていた。
+- **決定** 親にペイロードの種類を表すフィールドがあるときは常に子でそれを検査し、`NO_CHECK` はそのようなフィールドを持たない親だけに残す。`geneve/eth` には `geneve.protocol_type == 0x6558` (Transparent Ethernet Bridging、RFC 8926 §3.4) を要求し、`vxlan/eth` は `NO_CHECK` のままとする。
+- **帰結** `protocol_type` が 0x6558 でない Geneve パケットは、IP を直接運ぶものやフィールドを 0 のまま送る実装を含め、`geneve/eth` に一致しなくなる。`udp/(vxlan|geneve)/eth` のように alternation の直後で検査が分岐する dispatch にも、`NO_CHECK` の選択肢を含められる。
+- **状態** 決定
+- **反映先** `pkg/kunai/protocols/eth.p4`、`pkg/kunai/resolve/layer.go`、`pkg/kunai/codegen/codegen.go`、vectors `edge-geneve-eth*`、`edge-alt-*geneve*eth*`。
 
 ## Go 側への issue 候補 (この作業では変更しない)
 

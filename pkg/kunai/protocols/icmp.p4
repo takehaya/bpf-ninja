@@ -6,9 +6,10 @@
 //   - ECHO_REPLY   (0) -> `icmp.echo_rep` (`id`, `seq`)
 //   - DEST_UNREACH (3) -> `icmp.unreach`  (`unused`, `next_hop_mtu`)
 //   - REDIRECT     (5) -> `icmp.redirect` (`gateway`)
+//   - PARAM_PROBLEM (12) -> `icmp.param` (`pointer`, `unused`)
 //
-// Other ICMP types accept after the 4-byte common header so `eth/ipv4/icmp`
-// matches every ICMP packet without self-validating (spec DECISIONS D-061).
+// TIME_EXCEEDED (11) skips the unused word before the quoted packet.
+// Other types accept after the common header (spec D-061, D-073).
 
 // ICMP message types (IANA ICMP Type Numbers): RFC 792 for the
 // original set, RFC 950 for the address mask pair, RFC 1256 for
@@ -57,6 +58,12 @@ header icmp_redirect_h {
     bit<32> gateway;
 }
 
+// Parameter Problem (RFC 792): byte offset into the quoted IP header.
+header icmp_param_h {
+    bit<8>  pointer;
+    bit<24> unused;
+}
+
 const bit<8> KUNAI_ICMP_IPV4_PROTOCOL = 1;
 // After AH (RFC 4302), next_header names the protected protocol.
 const bit<8> KUNAI_ICMP_AH_NEXT_HEADER = 1;
@@ -66,15 +73,18 @@ parser IcmpParser(packet_in pkt,
                   out icmp_echo_h     echo_req,
                   out icmp_echo_h     echo_rep,
                   out icmp_unreach_h  unreach,
-                  out icmp_redirect_h redirect) {
+                  out icmp_redirect_h redirect,
+                  out icmp_param_h    param) {
     state start {
         pkt.extract(hdr);
         transition select(hdr.type) {
-            icmp_type_t.ECHO_REQUEST: parse_echo_req;
-            icmp_type_t.ECHO_REPLY:   parse_echo_rep;
-            icmp_type_t.DEST_UNREACH: parse_unreach;
-            icmp_type_t.REDIRECT:     parse_redirect;
-            default:                  accept;
+            icmp_type_t.ECHO_REQUEST:  parse_echo_req;
+            icmp_type_t.ECHO_REPLY:    parse_echo_rep;
+            icmp_type_t.DEST_UNREACH:  parse_unreach;
+            icmp_type_t.REDIRECT:      parse_redirect;
+            icmp_type_t.TIME_EXCEEDED: skip_unused;
+            icmp_type_t.PARAM_PROBLEM: parse_param;
+            default:                   accept;
         }
     }
     state parse_echo_req {
@@ -91,6 +101,14 @@ parser IcmpParser(packet_in pkt,
     }
     state parse_redirect {
         pkt.extract(redirect);
+        transition accept;
+    }
+    state skip_unused {
+        pkt.advance(32);
+        transition accept;
+    }
+    state parse_param {
+        pkt.extract(param);
         transition accept;
     }
 }

@@ -624,10 +624,9 @@ func geneveHeader(vni uint32, protocolType layers.EthernetType) []byte {
 // GeneveInnerIPv4TCPOpts describes an Ethernet/IPv4/UDP(6081)/Geneve/
 // Ethernet/IPv4/TCP frame for testing F9-style filters that chain past
 // Geneve into the inner Ethernet ("eth/ipv4@outer/udp/geneve/eth/ipv4@inner/tcp").
-// Geneve's protocol_type is set to TransparentEthernetBridging (RFC 5694)
-// so the payload is a full inner Ethernet frame; eth.p4 declares
-// KUNAI_ETH_GENEVE_NO_CHECK so the kunai parser accepts the chain
-// without a dispatch constant check.
+// Geneve's protocol_type is set to TransparentEthernetBridging (0x6558,
+// RFC 8926 §3.4) so the payload is a full inner Ethernet frame matching
+// KUNAI_ETH_GENEVE_PROTOCOL_TYPE in eth.p4.
 type GeneveInnerIPv4TCPOpts struct {
 	VNI                        uint32
 	OuterSrcIP, OuterDstIP     net.IP

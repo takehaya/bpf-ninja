@@ -255,7 +255,9 @@ func validateAlternatives(alts []*ir.LayerInstance) error {
 		if alt.Dispatch == nil {
 			return fmt.Errorf("%w: alternative %q has no parent dispatch", ErrNotImplemented, alt.Spec.Name)
 		}
-		if alt.Dispatch.Type == vocab.DispatchNoCheck {
+		if alt.Dispatch.Type == vocab.DispatchNoCheck || slices.ContainsFunc(alt.Dispatch.AltConsts, func(c *vocab.DispatchConst) bool {
+			return c != nil && c.Type == vocab.DispatchNoCheck
+		}) {
 			return fmt.Errorf("%w: alternative %q uses NoCheck dispatch — alternation needs a distinguishing predicate", ErrNotImplemented, alt.Spec.Name)
 		}
 	}

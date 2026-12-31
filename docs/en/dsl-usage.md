@@ -52,18 +52,18 @@ See [All bundled protocols](cli/generated/protocols.md) for the declared pairs a
 | `eth` | Ethernet II | DIX format, 14 bytes |
 | `ipv4`, `ipv6` | L3 | Both IP versions can follow `ipv4`, `ipv6` or `srv6` (protocol 4 or 41), and `mpls`, `gtp`, `udp` or `esp` (version check) |
 | `tcp`, `udp` | L4 | |
-| `icmp`, `icmp6` | Type/code filters plus message-specific aux headers (`echo_req` / `echo_rep`, ICMPv4 `unreach` / `redirect`, ICMPv6 `ptb` / `ns` / `na` / `ra`) | Match NDP targets with `icmp6[ns.target == fe80::1]` or Echo IDs with `icmp[echo_req.id == 0x1234]`. The parser reaches the quoted packet after eight bytes for `icmp/ipv4` (types 3 and 5) and `icmp6/ipv6` (type 2) only. |
+| `icmp`, `icmp6` | Type, code and message-specific aux headers. Both have `echo_req`, `echo_rep` and `param`. ICMPv4 also has `unreach` and `redirect`. ICMPv6 adds `ptb`, `ns`, `na` and `ra`. | `icmp/ipv4` (types 3, 5, 11, 12) and `icmp6/ipv6` (types 1–4) read the quoted packet after eight bytes. Use `icmp[echo_req.id == 0x1234]` for an Echo ID or `icmp6[ns.target == fe80::1]` for an NDP target. |
 | `vlan`, `qinq` | 802.1Q / 802.1ad | `qinq` tags can be stacked, as in `eth/qinq/qinq` and `eth/vlan/qinq` |
 | `cw` | EoMPLS control word | |
-| `mpls` | Label stack (details below) | |
-| `gre`, `vxlan`, `geneve` | Encapsulation | Use `vxlan/eth/ipv4` for VXLAN. Direct `geneve/ipv4` and `geneve/ipv6` require `protocol_type` 0x0800 and 0x86DD respectively. |
+| `mpls` | Label stack (details below) | Protocol 137 after `ipv4`, `ipv6`, `srv6` or `ah`. `udp/mpls` uses destination port 6635. `geneve/mpls` requires `protocol_type` 0x8847. |
+| `gre`, `vxlan`, `geneve` | Encapsulation | `udp/gre` uses destination port 4754. Use `vxlan/eth/ipv4` for VXLAN. Geneve selects the payload by `protocol_type`: `geneve/eth` requires 0x6558, `geneve/ipv4` 0x0800 and `geneve/ipv6` 0x86DD. |
 | `esp` | IPsec ESP (protocol 50 of IPv4 / IPv6 / AH / the SRH, or UDP port 4500 NAT-T) | Reads only the fixed 8 cleartext bytes (`spi`, `seq`). Use `esp[spi != 0]` on UDP/4500 to exclude IKEv2 Non-ESP Markers. End the chain at `esp` when the payload is encrypted. `esp/ipv4` and `esp/ipv6` read a tunnel without encryption (see [ESP without encryption](#esp-without-encryption)) |
 | `gtp` | GTP-U (fixed 8 B, plus an optional 4 B selected by the E/S/PN flags and a list of extension headers) | |
 | `srv6` | SRH (fixed 8 B plus the segment list). The segment list is available as an aux header stack, `srv6.segments[N]` | |
 | `pfcp` | PFCP (UDP 8805). After the fixed 4 B, the S flag selects an aux header in node form (`pfcp.node`, 4 B) or session form (`pfcp.sess`, 12 B with the SEID). IEs are not parsed | |
 | `sctp` | SCTP. Reads the 12 B common header and the header of the first chunk (`sctp.chunk`, 4 B). Later chunks are not read | |
 | `arp` | ARP for IPv4 (28 B, ethertype 0x0806 after eth / vlan / qinq). Rejected unless hlen = 6 and plen = 4. htype and ptype are not checked | |
-| `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. next_proto leads to ipv4 / ipv6 / eth / mpls | |
+| `nsh` | NSH (8 B of base and service path header). For MD type 1, the 16 B context can be read as `nsh.md1`. For MD type 2, the TLVs are skipped by length. | `geneve/nsh` requires `protocol_type` 0x894F. `next_proto` selects IPv4 (1), IPv6 (2), Ethernet (3), another NSH (4) or MPLS (5). |
 | `erspan` | ERSPAN type II (protocol type 0x88BE) and type III (0x22EB) over GRE. Type I is not covered, because the GRE sequence-number bit is required. After the common 4 B, the version selects `erspan.v2` (4 B) or `erspan.v3` (8 B; the O bit skips the 8 B platform subheader). Type III handles only Ethernet payloads with FT = 0 | |
 | `igmp` | The common 8 B of IGMP v2 / v3 (`type`, `max_resp_code`, `checksum`, `group`). In a v3 report, `max_resp_code` is read as the Flags. The group records of a v3 report and the extension of a v3 query are not read | |
 | `ah` | IPsec AH (protocol 51 of IPv4 / IPv6 / the SRH). Reads the fixed 12 B (`next_header`, `payload_len`, `reserved`, `spi`, `seq`) and skips `(payload_len - 1) * 4` ICV bytes. The chain continues to the next layer, as in `eth/ipv4/ah/tcp` | Write tunnel mode as `eth/ipv4/ah/ipv4/tcp`. `ah` cannot directly follow `ah` |
@@ -94,6 +94,16 @@ The `quic` layer recognizes QUIC by the UDP port only, so a filter can match oth
 - Version 0 (`long.version == 0`) is a Version Negotiation packet. Its `long_type` does not name a packet type.
 - The 20-byte limit of v1 and v2 on connection IDs is not checked, and nothing behind `quic.scid.len` is read. A packet that ends inside the source connection ID still matches.
 
+#### Packets quoted in ICMP errors
+
+Use the inner IP header to filter errors by the destination of the original packet.
+For example, `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` matches Time Exceeded replies to traceroute probes sent to 192.0.2.1.
+For each error type in the table, Kunai needs at least 8 bytes from the start of the ICMP message in the captured packet.
+It ignores the IPv4 total length and IPv6 payload length, so link-layer padding counts.
+For example, a 4-byte Time Exceeded message matches `icmp[type == 11]` if the capture includes at least 4 bytes of Ethernet padding after it.
+
+For Parameter Problem, `icmp.param.pointer` (8 bits) and `icmp6.param.pointer` (32 bits) give the byte offset of the error from the start of the original packet.
+
 #### ESP without encryption
 
 `esp/ipv4` and `esp/ipv6` read the inner packet of an ESP tunnel that authenticates without encrypting (NULL encryption, RFC 2410).
@@ -115,10 +125,10 @@ A quantifier follows a layer and expresses consecutive occurrences.
 |---|---|
 | (none) | Exactly once |
 | `?` | 0 or 1 times (optional) |
-| `+` | 1 or more times. Fixed-length layers expand with bpf_loop. Parser-machine layers with a self edge (ipv4, ipv6) expand once per instance up to `<PROTO>_MAX_DEPTH` (8 for ipv4, 4 for ipv6) |
+| `+` | 1 or more times. Fixed-length layers expand with bpf_loop. Parser-machine layers with a self edge (ipv4, ipv6, nsh) expand once per instance up to `<PROTO>_MAX_DEPTH` (8 for ipv4 and nsh, 4 for ipv6) |
 | `*` | 0 or more times (skipped by a peek at the start). The bound is the same as for `+` |
 | `{n}` | Exactly n times (static unroll, equivalent to `{n,n}`). `{1,1}` ≡ `1` is proved in Lean for protocols without a chain-end signal: `spec/lean/Kunai/Laws.lean: one_eq_range_layer`. For mpls, `{1,1}` also requires the end of the stack |
-| `{n,m}` | n to m times. Fixed-length layers unroll statically for m≤4 and use bpf_loop above that. Parser-machine layers with a self edge (ipv4, ipv6) accept m≤8, running the parser once per instance |
+| `{n,m}` | n to m times. Fixed-length layers unroll statically for m≤4 and use bpf_loop above that. Parser-machine layers with a self edge (ipv4, ipv6, nsh) accept m≤8, running the parser once per instance |
 | `{n,}` | n or more times. The bound is the same as for `+`, and an expression whose n exceeds `<PROTO>_MAX_DEPTH` is a type error |
 
 - An explicit `m` in `{n,m}` is not limited by `<PROTO>_MAX_DEPTH`. That bound applies only to `+`, `*`, and `{n,}`.
@@ -528,7 +538,11 @@ The codegen enforces these MVP restrictions:
 - Each alternative needs a Field dispatch const from the parent; an alternative with a NoCheck dispatch is not allowed
 - Nested alternation groups are flattened and treated as equivalent to `(a|b|c|d)`
 - Header sizes may differ between alternatives. When they do, field references in later layers use run-time offsets
-- The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the field differs (IPv4/IPv6 → TCP), it uses a per-alternative dispatch (diverged dispatch).
+- The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the checks differ, including when one alternative uses `NO_CHECK`, each alternative uses its own rule (diverged dispatch).
+
+A protocol whose chain ends on a header bit, such as `mpls`, cannot follow an alternation that mixes `mpls` with other parents.
+Write one filter per alternative.
+For example, split `eth/ipv4/udp/(geneve|mpls)/mpls+` into `eth/ipv4/udp/geneve/mpls+` and `eth/ipv4/udp/mpls/mpls+`.
 
 An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [Kunai semantics decision log](spec/lean-decisions.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`.
 
@@ -571,8 +585,14 @@ sudo bpf-ninja -i veth0 "eth/(vlan|qinq)/ipv4/tcp"
 # MPLS stack (ended by the s-bit, IPv4 payload)
 sudo bpf-ninja -i veth0 "eth/mpls+/ipv4/tcp"
 
+# TCP port 443 inside MPLS over UDP
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/mpls+/ipv4/tcp[dport == 443]"
+
 # VXLAN inner Ethernet/IP/TCP
 sudo bpf-ninja -i veth0 "eth/ipv4/udp/vxlan/eth/ipv4/tcp"
+
+# Ethernet inside Geneve, with an inner IPv4 destination
+sudo bpf-ninja -i veth0 "eth/ipv4/udp/geneve/eth/ipv4[dst == 10.0.0.1]"
 
 # GTP-U inner IP, labelled outer/inner
 sudo bpf-ninja -i veth0 \
