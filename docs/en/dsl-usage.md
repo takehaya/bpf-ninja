@@ -540,9 +540,10 @@ The codegen enforces these MVP restrictions:
 - Header sizes may differ between alternatives. When they do, field references in later layers use run-time offsets
 - The layer after the alternation must have a dispatch const for each alternative. When all alternatives share it (VLAN/QinQ → IPv4), it uses a single check. When the checks differ, including when one alternative uses `NO_CHECK`, each alternative uses its own rule (diverged dispatch).
 
-A protocol whose chain ends on a header bit, such as `mpls`, cannot follow an alternation that mixes `mpls` with other parents.
-Write one filter per alternative.
-For example, split `eth/ipv4/udp/(geneve|mpls)/mpls+` into `eth/ipv4/udp/geneve/mpls+` and `eth/ipv4/udp/mpls/mpls+`.
+In `eth/ipv4/udp/(geneve|mpls)/mpls+`, Geneve must name MPLS in its `protocol_type` field.
+If MPLS matches instead, the group consumes the first label.
+The `+` requires at least one more label, so a first label with `s = 1` rejects the packet.
+With `?` or `*`, that bit lets the filter skip the extra labels.
 
 An alternation takes the first alternative whose parent dispatch matches. It does not try the next one, even if that alternative's predicate or bounds check fails. This rule comes from D-004 in [Kunai semantics decision log](spec/lean-decisions.md) and corresponds to [E-Layer-Alt-First] in `dsl-types.md`.
 

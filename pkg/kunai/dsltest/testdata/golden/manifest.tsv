@@ -79,9 +79,16 @@ xdp_entry	eth/(ipv4|ipv6)/udp	-	code=1ec9f6a8e7dcaaa1 meta=5ee214e8b4c27377 main
 xdp_entry	eth/(llc|ipv4)	-	code=b36ab8baae80e4ca meta=5ee214e8b4c27377 main=90 cb=0
 xdp_entry	eth/(mpls[label == 100]|mpls[label == 200])/mpls*/ipv4	-	code=ed59ba745408b3cc meta=3a8669b6b2d577d4 main=174 cb=29
 xdp_entry	eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4	-	code=30420cc079510646 meta=3a8669b6b2d577d4 main=135 cb=0
+xdp_entry	eth/(mpls[label == 42]|vlan|mpls)/mpls+/ipv4	-	code=7ab115fd67afef41 meta=276933700602395a main=199 cb=29
 xdp_entry	eth/(mpls|ipv4)/ipv4?	-	code=09f91292c0fe46bd meta=5ee214e8b4c27377 main=160 cb=0
+xdp_entry	eth/(mpls|vlan)/mpls	-	code=7f1c9c8962d31327 meta=771f45aac513ba90 main=64 cb=0
 xdp_entry	eth/(vlan@v|qinq)/ipv4/tcp where not (v.tci == 100)	-	code=db99a34b98b783d2 meta=5ee214e8b4c27377 main=184 cb=0
 xdp_entry	eth/(vlan@v|qinq)/ipv4/tcp where v.tci == 100	-	code=3050c96dc4efc138 meta=5ee214e8b4c27377 main=182 cb=0
+xdp_entry	eth/(vlan|mpls)/mpls*/ipv4	-	code=73eaf0bbb7e02a39 meta=5ee214e8b4c27377 main=190 cb=30
+xdp_entry	eth/(vlan|mpls)/mpls+	-	code=d3f6b74ffbdd98e3 meta=5ee214e8b4c27377 main=105 cb=29
+xdp_entry	eth/(vlan|mpls)/mpls+/ipv4	-	code=5a616affc4156c64 meta=5ee214e8b4c27377 main=163 cb=29
+xdp_entry	eth/(vlan|mpls)/mpls?/ipv4	-	code=d6620605fba70449 meta=5ee214e8b4c27377 main=157 cb=0
+xdp_entry	eth/(vlan|mpls)/mpls{2,3}/ipv4	-	code=7ea502b29ccaac68 meta=5ee214e8b4c27377 main=166 cb=0
 xdp_entry	eth/(vlan|qinq)/ipv4/tcp where not (vlan.tci == 100)	-	code=db99a34b98b783d2 meta=5ee214e8b4c27377 main=184 cb=0
 xdp_entry	eth/(vlan|qinq)/ipv4/tcp where vlan.tci == 100	-	code=3050c96dc4efc138 meta=5ee214e8b4c27377 main=182 cb=0
 xdp_entry	eth/(vlan|qinq)/llc	-	code=62b0263a7fc1ffed meta=5ee214e8b4c27377 main=70 cb=0
@@ -374,6 +381,10 @@ xdp_entry	eth/ipv4/tcp[ts.tsval[24:32] == 1]	-	code=03c2b7d92b6146a3 meta=5ee214
 xdp_entry	eth/ipv4/tcp{0,0}	-	code=8bc0f431048a95e8 meta=5ee214e8b4c27377 main=65 cb=0
 xdp_entry	eth/ipv4/udp	-	code=ba5551a24f2723d1 meta=5ee214e8b4c27377 main=74 cb=0
 xdp_entry	eth/ipv4/udp/(geneve|mpls)/ipv4	-	code=5774db34571d1a06 meta=5ee214e8b4c27377 main=232 cb=0
+xdp_entry	eth/ipv4/udp/(geneve|mpls)/mpls*/ipv4	-	code=479f53d875403e76 meta=5ee214e8b4c27377 main=316 cb=30
+xdp_entry	eth/ipv4/udp/(geneve|mpls)/mpls+	-	code=a4dd07c8c2bf0ed1 meta=5ee214e8b4c27377 main=231 cb=29
+xdp_entry	eth/ipv4/udp/(geneve|mpls)/mpls+/ipv4	-	code=ed6bad3b404c57b6 meta=5ee214e8b4c27377 main=289 cb=29
+xdp_entry	eth/ipv4/udp/(geneve|mpls)/mpls?/ipv4	-	code=c2fcd6dd89c142f3 meta=5ee214e8b4c27377 main=283 cb=0
 xdp_entry	eth/ipv4/udp/(geneve|vxlan)/eth/ipv4/tcp	-	code=8634a2b3ac3c5ee2 meta=5ee214e8b4c27377 main=319 cb=0
 xdp_entry	eth/ipv4/udp/(vxlan|geneve)/eth/ipv4/tcp	-	code=f2e8cc7813ad195b meta=5ee214e8b4c27377 main=319 cb=0
 xdp_entry	eth/ipv4/udp/(vxlan|geneve)/eth/ipv4@inner/tcp where inner.dst == 192.0.2.1	-	code=2c92f90575b05fef meta=5ee214e8b4c27377 main=329 cb=0

@@ -22,7 +22,7 @@
 | capture | フィールドの列を取る capture は生成しません。 |
 | alternation | 選択肢の数は 2 から `altCountCap` の 4 までです。量化子を付けた alternation は生成しません。 |
 | alternation | 先頭の層には置けません。dispatch が揃わない optional な層の後ろにも置けません。 |
-| alternation | chain-end のルールを持つ層は、自己辺と別の親が混じる alternation の直後には置けません。`eth/(vlan\|mpls)/mpls+` は選択肢ごとにフィルタを分けます。 |
+| alternation | 同じプロトコルが続くときに chain-end を調べるには、そのヘッダーが固定長である必要があります。`eth/ipv4/udp/(geneve\|mpls)/mpls+` の Geneve のように、ほかの選択肢は可変長でも構いません。 |
 | 繰り返し | 層の繰り返しは `ChainCap` の 32 回までです (resolver のエラー)。parser machine の層の繰り返しは `staticMachineChainCap` の 8 instance までです。 |
 | 繰り返し | parser machine を持たない可変長の層は繰り返せません。chain-end のルールを持つ parser machine の層も繰り返せません。 |
 | parser machine | 1 つの state の self-loop の深さは 32、multi-state loop の反復回数は 64 までです。 |
@@ -42,6 +42,7 @@
 eth/ipv4{1,8}/tcp  # compile できる
 eth/ipv4{1,9}/tcp  # ErrNotImplemented
 eth/mpls{1,32}/ipv4  # compile できる
+eth/(vlan|mpls)/mpls*/ipv4  # compile できる
 eth/(ipv4|ipv6|vlan|mpls)  # compile できる
 eth/(ipv4|ipv6|vlan|mpls|arp)  # ErrNotImplemented
 eth/ipv4/tcp capture tcp.flags, ipv4.dst  # ErrNotImplemented

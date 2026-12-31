@@ -208,7 +208,7 @@ codegen が `ErrNotImplemented` で返す典型的なメッセージは次のと
 | メッセージの要旨 | 意味 |
 |---|---|
 | `alternation with N alts exceeds MVP cap 4` | 選択肢が `altCountCap` を超えました。 |
-| `"mpls" after the alternation (vlan\|mpls) mixes a self edge with other parents` | chain-end のルールを持つ層が、同じ protocol と別の親を混ぜた alternation の直後にあります。選択肢ごとにフィルタを分けてください。 |
+| `"foo" follows a variable-length "foo"` | 直前のヘッダーが可変長のため、カーソルから `CHAIN_END` の位置を求められません。同じプロトコルが続くときにこのフィールドを調べるには、固定長のヘッダーが必要です。 |
 | `{1,9} on "ipv4" unrolls to 9 parser machines, more than the 8 supported` | parser machine の層の繰り返しが `staticMachineChainCap` を超えました。 |
 | `parser machine P self-loop depth N exceeds cap M`、`multi-state self-loop depth N exceeds cap M` | parser machine の loop の反復が上限を超えました。 |
 | `callback "..." has N branch instructions (threshold 64)` | bpf_loop の callback の分岐が `callbackBranchThreshold` を超えました。 |
