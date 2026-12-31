@@ -53,6 +53,9 @@ The numbers are scoped to a single `Gen` call, so the same expression always pro
 A dispatch instruction reads a parent field after the position has already moved past the parent.
 R4 points at the start of the child layer, so the parent field is read at the negative offset `fieldOff - parentHS`.
 If the length of the parent is known only at run time, the start of the parent is read from the layer-entry slot that the parent saved.
+A parent behind absent optional layers is read at a constant offset when only fixed-size layers precede it.
+The layers in between share that slot, and the verifier cannot tell that an absent one left it alone.
+
 An alternation places each alternative's dispatch as a guard and moves on to the next alternative if it fails.
 If a layer reads the number of the matched alternative, each alternative writes its number to the matched-member slot of the stack plan.
 

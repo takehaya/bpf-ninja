@@ -1506,6 +1506,11 @@ func genParentDispatch(current *ir.LayerInstance, index int, all []*ir.LayerInst
 		if err != nil {
 			return nil, err
 		}
+		if k > 0 && !layerEntryIsRange(all, j) {
+			if err := pinConstantLayerEntry(di, all, j); err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, di...)
 		if !last {
 			out = append(out, asm.Ja.Label(join), asm.Mov.Reg(asm.R0, asm.R0).WithSymbol(next))
@@ -1514,6 +1519,40 @@ func genParentDispatch(current *ir.LayerInstance, index int, all []*ir.LayerInst
 	// R0 is the scratch window on every path (a self-validating
 	// candidate emits no instructions of its own).
 	return append(out, asm.Mov.Reg(asm.R0, asm.R0).WithSymbol(join)), nil
+}
+
+// pinConstantLayerEntry replaces, in the dispatch `di` against layer j,
+// each load of the layer-entry slot by the constant that layer stored
+// there. It is for a layer whose entry is no range (layerEntryIsRange):
+// only fixed-size layers precede it, so its entry is the sum of their
+// headers.
+//
+// A dispatch against a layer other than the direct predecessor runs when
+// every layer in between was absent, and then the slot still holds that
+// constant. The verifier may not know that: it also walks the path on
+// which such a layer was present, stored its own start (or the cursor
+// before its bpf_loop) and yet tested as absent, because the tested entry
+// slot holds a value the loop hid, or a range, which Linux 6.1 does not
+// compare with the absent mark. A packet read through the slot is then
+// refused in XDP native mode.
+func pinConstantLayerEntry(di asm.Instructions, all []*ir.LayerInstance, j int) error {
+	entry := 0
+	for _, l := range all[:j] {
+		hs, err := headerSize(l.Spec)
+		if err != nil {
+			return err
+		}
+		entry += hs
+	}
+	load := asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxLayerEntrySlot, asm.DWord)
+	for i, ins := range di {
+		if ins.OpCode == load.OpCode && ins.Src == load.Src && ins.Offset == load.Offset {
+			pinned := asm.Mov.Imm(ins.Dst, int32(entry))
+			pinned.Metadata = ins.Metadata
+			di[i] = pinned
+		}
+	}
+	return nil
 }
 
 // dispatchVia emits the dispatch of `current` against a specific runtime
