@@ -3,6 +3,21 @@
 0.33.0 以降の各リリースで、利用者に関わる変更を新しい順に並べています。
 それより前のリリースと、すべてのコミットの一覧は [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases) にあります。
 
+## 0.40.0 (2027-01-02)
+
+- フィルタに書けるトンネルが増えました。`geneve/nsh`、`geneve/mpls`、`nsh/nsh`、MPLS in IP（`ipv4/mpls`、`ipv6/mpls`、`srv6/mpls`、`ah/mpls`）、MPLS in UDP（`udp/mpls`）、GRE in UDP（`udp/gre`）です。0.38.0 からはエラーでした。
+- 引用されたパケットを読める ICMP エラーの種類が増えました。たとえば `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` で、192.0.2.1 宛ての traceroute に対する応答を選べます。[ICMP エラーが引用するパケット](dsl-usage.md#icmp-エラーが引用するパケット)を参照してください。
+- `(vxlan|geneve)` のようなグループの次に、確かめる欄がある側とない側が混ざる層を書けるようになりました。`udp/(vxlan|geneve)/eth` がその例です。
+- 繰り返しの層やオプションをいくつも読むフィルタを、Linux 6.18 以降でも読み込めるようになりました。以前は、一部をカーネルが `BPF program is too large` で断っていました。
+- XDP ネイティブモードで、`eth/nsh/mpls*/ipv4?/ipv6` のように途中の層を省略できるフィルタを、Linux 6.1 から 6.15 でも読み込めるようになりました。
+
+動作の変更:
+
+- `geneve/eth` は、protocol type が Ethernet（0x6558）の Geneve パケットだけに一致します。以前は、IPv4、IPv6、NSH、MPLS を運ぶ Geneve パケットにも一致していました。この欄を 0 のまま送る送信元のパケットには一致しなくなります。
+- 新しく読むようになった種類の ICMP エラーは、ICMP メッセージの先頭から 8 バイト以上あるパケットだけが `eth/ipv4/icmp` や `eth/ipv6/icmp6` に一致します。以前は、それより短いものにも一致していました。
+
+[0.40.0 のすべての変更](https://github.com/takehaya/bpf-ninja/releases/tag/v0.40.0)
+
 ## 0.39.0 (2026-12-30)
 
 - 暗号化しない ESP トンネル（NULL encryption）の中の IP パケットを、`eth/ipv4/esp[spi == 0x1001]/ipv4/tcp` のように調べられるようになりました。0.38.0 では、`esp/ipv4` と `esp/ipv6` はエラーでした。SPI を書かないと、暗号化されたパケットの一部にも偶然一致するので、SPI でトンネルを絞ってください。[暗号化しない ESP](dsl-usage.md#暗号化しない-esp)を参照してください。
