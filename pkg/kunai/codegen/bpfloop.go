@@ -130,24 +130,63 @@ func mainStackOffsetFromCb(slot int16) int16 {
 // arbitrary value covers what the last of any number of iterations makes
 // of the value before it.
 //
-// Negating the value twice does that: these kernels track no bounds across
-// BPF_NEG. A later kernel may keep the constant, because it verifies the
-// callback for any number of iterations. The slots come from the callback's
-// own stores, so a callback that starts to write another slot needs no
-// change here.
+// XORing a slot's value twice with a value the verifier does not know does
+// that: the value stays, and the verifier does not fold the pair. The
+// unknown value is the first 8 bytes of the packet window, which the
+// callers have just stored in the ctx. A window shorter than that gives it
+// through an atomic add of 0 to the first slot: no kernel tracks what an
+// atomic leaves in a stack slot, so loading the slot again gives an unknown
+// value. Negating twice, used before, hides nothing since Linux 6.17, which
+// computes the bounds of BPF_NEG: every known value at the entry is then a
+// loop state of its own, and each walk multiplies the verifier's work
+// (docs/en/adr/0004-hide-loop-entry-values.md).
+//
+//   - Each slot must end up as a stored register, not as the raw bytes the
+//     atomic leaves: the verifier widens only spilled registers between
+//     iterations.
+//   - The add must stay the form without BPF_FETCH, whose register keeps
+//     the known value.
+//   - The registers used must be ones the call's arguments overwrite: a
+//     stored register shares its verifier id with the slot, and before
+//     6.15 a stale copy in R5 kept later iterations from matching the
+//     first.
+//
+// The slots come from the callback's own stores, so a callback that starts
+// to write another slot needs no change here.
 func emitLoopCall(maxIter int32, cbSym string, callback asm.Instructions) (asm.Instructions, error) {
 	slots, err := loopWrittenSlots(callback)
 	if err != nil {
 		return nil, fmt.Errorf("codegen: loop callback %s: %w", cbSym, err)
 	}
 	var insns asm.Instructions
-	for _, slot := range slots {
+	if len(slots) > 0 {
+		short, hide := cbSym+"_hide_short", cbSym+"_hide"
+		add := asm.StoreXAdd(asm.R10, asm.R3, asm.DWord)
+		add.Offset = slots[0]
 		insns = append(insns,
-			asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord),
-			asm.Neg.Imm(asm.R3, 0),
-			asm.Neg.Imm(asm.R3, 0),
-			asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
+			asm.LoadMem(asm.R1, asm.R10, bpfLoopCtxScratchStartSlot, asm.DWord),
+			asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxScratchEndSlot, asm.DWord),
+			asm.Mov.Reg(asm.R2, asm.R1),
+			asm.Add.Imm(asm.R2, int32(asm.DWord.Sizeof())),
+			asm.JGT.Reg(asm.R2, asm.R3, short),
+			asm.LoadMem(asm.R1, asm.R1, 0, asm.DWord),
+			asm.Ja.Label(hide),
+			asm.Mov.Imm(asm.R3, 0).WithSymbol(short),
+			add,
+			asm.LoadMem(asm.R1, asm.R10, slots[0], asm.DWord),
 		)
+		for i, slot := range slots {
+			load := asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord)
+			if i == 0 {
+				load = load.WithSymbol(hide)
+			}
+			insns = append(insns,
+				load,
+				asm.Xor.Reg(asm.R3, asm.R1),
+				asm.Xor.Reg(asm.R3, asm.R1),
+				asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
+			)
+		}
 	}
 	return append(insns,
 		asm.Mov.Imm(asm.R1, maxIter),

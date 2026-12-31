@@ -15,7 +15,10 @@ import (
 
 // verifierProbes are the filters behind the kernel 7.0 measurements in
 // docs/ja/adr/0003-mask-bpf-loop-cursor.md: TCP option walks (S, P), an
-// IPv4 option walk (P3) and controls without option walks (C).
+// IPv4 option walk (P3) and controls without option walks (C). W1 has
+// several walks in a row: where the verifier knows the values at a loop's
+// entry, each walk multiplies its work (emitLoopCall,
+// docs/en/adr/0004-hide-loop-entry-values.md).
 var verifierProbes = []struct{ name, expr string }{
 	{"S1", "eth/ipv4/tcp where ipv4.options.valid and (tcp.options.valid and ((tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)))"},
 	{"S2", "eth/ipv4/tcp[options.valid] where (tcp.options.MSS.value == 1460) and (tcp.options.WS.shift == 7)"},
@@ -29,21 +32,22 @@ var verifierProbes = []struct{ name, expr string }{
 	{"C1", "eth/ipv6{1,5}/tcp"},
 	{"C2", "eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.hop_limit].next_header == 6"},
 	{"C3", "eth/(ipv4|ipv6)/tcp"},
+	{"W1", "eth/mpls+/ipv6/udp/geneve/ipv4[rr.length == 3, router_alert.length == 4]"},
 }
 
 // verifierBaseline holds the processed insns of each probe on the
 // ghcr.io/cilium/ci-kernels images, keyed by kernelKey. Refresh a row by
 // pasting the VSTAT-BASELINE line that TestVerifierStats logs.
 var verifierBaseline = map[string]map[string]int{
-	"6.1":  {"S1": 2679, "S2": 1367, "S3": 1365, "S4": 1329, "S5": 1347, "S6": 5003, "P1": 1579, "P2": 975, "P3": 937, "C1": 6786, "C2": 2585, "C3": 1204},
-	"6.6":  {"S1": 4572, "S2": 2018, "S3": 2016, "S4": 1977, "S5": 1991, "S6": 7361, "P1": 3194, "P2": 1541, "P3": 1625, "C1": 7732, "C2": 2955, "C3": 1460},
-	"6.12": {"S1": 2349, "S2": 1215, "S3": 1213, "S4": 1184, "S5": 1187, "S6": 4794, "P1": 1515, "P2": 980, "P3": 901, "C1": 3829, "C2": 2502, "C3": 1179},
-	"6.15": {"S1": 2320, "S2": 1192, "S3": 1190, "S4": 1168, "S5": 1182, "S6": 4513, "P1": 1510, "P2": 972, "P3": 862, "C1": 3824, "C2": 2481, "C3": 1210},
-	"6.18": {"S1": 9091, "S2": 4348, "S3": 4346, "S4": 4319, "S5": 4244, "S6": 14912, "P1": 7013, "P2": 2545, "P3": 1547, "C1": 7641, "C2": 6177, "C3": 1622},
-	"7.0":  {"S1": 27956, "S2": 13930, "S3": 13928, "S4": 13721, "S5": 13513, "S6": 20396, "P1": 9753, "P2": 3185, "P3": 1719, "C1": 7884, "C2": 6405, "C3": 1654},
-	"7.1":  {"S1": 11968, "S2": 5557, "S3": 5555, "S4": 5570, "S5": 5593, "S6": 16742, "P1": 7942, "P2": 2628, "P3": 1619, "C1": 7796, "C2": 6177, "C3": 1626},
-	"7.2":  {"S1": 11968, "S2": 5557, "S3": 5555, "S4": 5570, "S5": 5593, "S6": 16742, "P1": 7942, "P2": 2628, "P3": 1619, "C1": 7796, "C2": 6177, "C3": 1626},
-	"7.3":  {"S1": 11968, "S2": 5557, "S3": 5555, "S4": 5570, "S5": 5593, "S6": 16742, "P1": 7942, "P2": 2628, "P3": 1619, "C1": 7796, "C2": 6177, "C3": 1626},
+	"6.1":  {"S1": 2771, "S2": 1431, "S3": 1429, "S4": 1371, "S5": 1387, "S6": 5089, "P1": 1631, "P2": 1009, "P3": 959, "C1": 6858, "C2": 2577, "C3": 1208, "W1": 2819},
+	"6.6":  {"S1": 4724, "S2": 2089, "S3": 2087, "S4": 2017, "S5": 2031, "S6": 7459, "P1": 3240, "P2": 1575, "P3": 1661, "C1": 7882, "C2": 3015, "C3": 1490, "W1": 5916},
+	"6.12": {"S1": 2471, "S2": 1246, "S3": 1244, "S4": 1224, "S5": 1227, "S6": 4874, "P1": 1559, "P2": 1012, "P3": 940, "C1": 3979, "C2": 2562, "C3": 1209, "W1": 2609},
+	"6.15": {"S1": 2442, "S2": 1223, "S3": 1221, "S4": 1208, "S5": 1222, "S6": 4593, "P1": 1554, "P2": 1008, "P3": 901, "C1": 3974, "C2": 2541, "C3": 1240, "W1": 7635},
+	"6.18": {"S1": 2442, "S2": 1223, "S3": 1221, "S4": 1208, "S5": 1222, "S6": 4747, "P1": 1554, "P2": 1008, "P3": 901, "C1": 3862, "C2": 2529, "C3": 1234, "W1": 2356},
+	"7.0":  {"S1": 5352, "S2": 2653, "S3": 2651, "S4": 2630, "S5": 2651, "S6": 5380, "P1": 1870, "P2": 1174, "P3": 969, "C1": 4002, "C2": 2585, "C3": 1262, "W1": 2574},
+	"7.1":  {"S1": 2648, "S2": 1330, "S3": 1328, "S4": 1296, "S5": 1335, "S6": 4779, "P1": 1570, "P2": 1024, "P3": 917, "C1": 3982, "C2": 2577, "C3": 1258, "W1": 2386},
+	"7.2":  {"S1": 2648, "S2": 1330, "S3": 1328, "S4": 1296, "S5": 1335, "S6": 4779, "P1": 1570, "P2": 1024, "P3": 917, "C1": 3982, "C2": 2577, "C3": 1258, "W1": 2386},
+	"7.3":  {"S1": 2648, "S2": 1330, "S3": 1328, "S4": 1296, "S5": 1335, "S6": 4779, "P1": 1570, "P2": 1024, "P3": 917, "C1": 3982, "C2": 2577, "C3": 1258, "W1": 2386},
 }
 
 // verifierHeadroom scales a baseline into the budget. Point releases move

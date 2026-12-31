@@ -89,6 +89,7 @@ Numbers and locations stay fixed. When a decision is superseded, its conclusion 
 | [0001 zero-copy flush](../adr/0001-fast-reader-zero-copy-flush.md) | Rejected | A decision for the reader ownership and the measurement conditions of its time |
 | [0002 split-core width](../adr/0002-split-core-capture-optimal-width.md) | Adopted | Measured with 64 logical CPUs, an E810, 128B packets and cpumap load; not the best value for every environment |
 | [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | Adopted | A decision for the kernel and the verifier problem it describes |
+| [0004 loop entry values](../adr/0004-hide-loop-entry-values.md) | Adopted | A decision for the kernel and the verifier problem it describes |
 
 The `D-NNN` entries of [Lean Decisions](../spec/lean-decisions.md) form a separate log that tracks open points in the semantics and differences between Go and Lean.
 Statuses in the Lean log, such as proposed or approved, keep their meaning there.

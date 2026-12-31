@@ -45,6 +45,7 @@ Kunai の言語仕様については、[意味論の決定台帳（D-NNN）](../
 - [0001 fast-reader の flush のゼロコピー化を見送る](./0001-fast-reader-zero-copy-flush.md) は却下した記録です。レコード単位のペイロードコピーを減らす案を試しましたが、スループットは上がりませんでした。
 - [0002 split-core キャプチャのコア幅を決める](./0002-split-core-capture-optimal-width.md) は採用した記録です。reader を専用のコアに分けると競合がなくなり、コア数の約 1/4 で捕捉が最大になります。
 - [0003 bpf_loop callback の cursor を mask してから書き戻す](./0003-mask-bpf-loop-cursor.md) は採用した記録です。カーネル 7.0 以降で、TCP オプションの walk を含む filter をロードする `TestSpecVectorsGenerated` の時間が約 4 倍に増えたので、cursor の複製を mask して書き戻し、状態を合流させます。
+- [0004 loop に入る前の値をパケットのバイト列で隠す](./0004-hide-loop-entry-values.md) は採用した記録です。Linux 6.17 から、`bpf_loop` に入る前の値を隠していた 2 回の符号反転が verifier に通じなくなり、walk がいくつも続く filter が 100 万命令でロードを断られました。パケットのバイト列との 2 回の XOR で隠し直します。
 
 ## 他の決定記録との関係を知る
 

@@ -46,6 +46,7 @@ Numbers follow the order in which records are added; gaps are allowed.
 - [0001 Zero-copy flush in the fast reader](./0001-fast-reader-zero-copy-flush.md) (rejected): we tried removing the per-record payload copy, and throughput did not improve.
 - [0002 Optimal core width for split-core capture](./0002-split-core-capture-optimal-width.md) (adopted): moving the readers onto dedicated cores removes contention, and capture peaks at about 1/4 of the cores.
 - [0003 Masking the bpf_loop callback cursor](./0003-mask-bpf-loop-cursor.md) (adopted): from kernel 7.0, `TestSpecVectorsGenerated`, which loads filters with the TCP option walk, took about 4 times as long. We mask a copy of the cursor and write it back to let the states merge.
+- [0004 Hiding loop-entry values with packet bytes](./0004-hide-loop-entry-values.md) (adopted): since Linux 6.17 the verifier sees through the double negation that hid the values a `bpf_loop` starts from. A filter with several walks was refused after a million instructions. XORing each value twice with packet bytes hides it again.
 
 ## Other decision records
 
