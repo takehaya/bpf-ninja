@@ -118,12 +118,13 @@ parser V(packet_in pkt, out var_h h, out e_h[4] s) {
 					hide = append(hide, load, asm.Xor.Reg(asm.R3, asm.R1), asm.Xor.Reg(asm.R3, asm.R1), asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
 				}
 				for _, w := range hide {
-					want = append(want, fmt.Sprint(w))
+					// Sprint leaves out the label an instruction carries.
+					want = append(want, fmt.Sprint(w.Symbol(), " ", w))
 				}
 			}
 			var have []string
 			for _, h := range out.Main[i-5-len(want) : i-5] {
-				have = append(have, fmt.Sprint(h))
+				have = append(have, fmt.Sprint(h.Symbol(), " ", h))
 			}
 			if !slices.Equal(have, want) {
 				t.Errorf("%s: before the call of %s:\n%s\nwant\n%s", tc.expr, out.Main[i-4].Reference(), strings.Join(have, "\n"), strings.Join(want, "\n"))
