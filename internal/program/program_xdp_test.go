@@ -130,6 +130,28 @@ var (
 		// slot, with the layer at a constant offset and behind a slot.
 		"eth/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
 		"eth/vlan?/ipv6/tcp where ipv6.exts[ipv6.next_header]._opts == 0",
+		// A variable-length parent at a constant offset, and behind it
+		// absentable layers that stored their own cursor in the shared
+		// layer-entry slot: the last candidate of the parent cascade reads
+		// the packet at its constant entry. Behind a bpf_loop chain every
+		// kernel lost that entry.
+		"eth/ipv4/mpls*/ipv4?/ipv6",
+		"eth/ipv4/mpls*/ipv6?",
+		"eth/ipv4/mpls*/ipv6+",
+		"eth/ipv4/mpls{0,6}/ipv6?/ipv4",
+		"eth/ipv4?/mpls*/ipv4?/ipv6",
+		"eth/vlan/ipv4/mpls*/ipv4?/ipv6",
+		"eth/ipv4/ipv6?/mpls*/ipv4",
+		"eth/nsh/mpls*/ipv4?/ipv6",
+		"eth/nsh/mpls*/ipv6?",
+		"gre/mpls*/ipv4?/ipv6",
+		"geneve/mpls*/ipv4?/ipv6",
+		// Behind a variable-length layer without a loop only Linux 6.1 did.
+		"eth/ipv4/ipv4?/gre?",
+		"eth/ipv4/ipv6?/ipv4?/udp",
+		"eth/ipv4/ipv4*/ipv6?/udp",
+		"eth/ipv4/mpls?/ipv4?/ipv6",
+		"eth/nsh/ipv4?/ipv6?/ipv4",
 	}
 )
 

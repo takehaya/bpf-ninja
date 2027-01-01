@@ -91,6 +91,7 @@ ABI の定数、ライブラリ API、build 手順は、対応するコードの
 | [0001 zero-copy flush](../adr/0001-fast-reader-zero-copy-flush.md) | 却下 | 当時の reader ownership と測定条件に対する判断 |
 | [0002 split-core 幅](../adr/0002-split-core-capture-optimal-width.md) | 採用 | 64 論理 CPU、E810、128B のパケット、cpumap 負荷の記録です。すべての環境での最適値ではありません |
 | [0003 callback cursor mask](../adr/0003-mask-bpf-loop-cursor.md) | 採用 | 記載された kernel と verifier の問題に対する判断 |
+| [0004 loop entry values](../adr/0004-hide-loop-entry-values.md) | 採用 | 記載された kernel と verifier の問題に対する判断 |
 
 [Lean 仕様の設計判断](../../../spec/lean/DECISIONS.md)の `D-NNN` は、意味論の未確定点と Go/Lean の差を追う別の記録です。
 Lean の記録にある提案中や承認済みという状態は、その記録での意味を保ちます。

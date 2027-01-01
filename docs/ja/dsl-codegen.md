@@ -53,6 +53,9 @@ label は `labeler` が `dsl_<prefix>_<n>` の形で付けます。
 dispatch の命令は親の層をすでに通り過ぎた位置で親の field を読みます。
 R4 は子の層の先頭を指しているので、親の field は `fieldOff - parentHS` の負の offset で読みます。
 親の長さが実行時に決まる場合は、親が保存した layer-entry slot から親の先頭を読みます。
+省略された層を挟んだ先の親は、その前に固定長の層しかなければ、定数の offset で読みます。
+間の層も同じ slot を使うので、verifier には、省略された層が slot を書き換えていないことが分かりません。
+
 alternation は、選択肢ごとに自分の dispatch をガードとして置き、外れたら次の選択肢へ進みます。
 一致した選択肢の番号を参照する層があれば、各選択肢はその番号を stack plan の matched-member slot に書き込みます。
 

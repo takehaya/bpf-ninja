@@ -16,8 +16,8 @@ import (
 )
 
 // TestLoopStateHiddenBeforeCall pins that the instructions right before
-// every bpf_loop call negate each main-frame slot the callback stores to
-// twice (emitLoopCall), for every emitter that starts a loop.
+// every bpf_loop call hide each main-frame slot the callback stores to from
+// the verifier (emitLoopCall), for every emitter that starts a loop.
 func TestLoopStateHiddenBeforeCall(t *testing.T) {
 	specs, err := vocab.Load(fstest.MapFS{
 		"vocab/eth.p4": {Data: []byte("header eth_h { bit<48> dst; bit<48> src; bit<16> type; }\nparser E(packet_in pkt, out eth_h h) { state start { pkt.extract(h); transition accept; } }")},
@@ -93,16 +93,38 @@ parser V(packet_in pkt, out var_h h, out e_h[4] s) {
 			slots = slices.Compact(slots)
 			got = append(got, len(slots))
 			var want []string
-			for _, slot := range slots {
-				for _, w := range (asm.Instructions{
-					asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord), asm.Neg.Imm(asm.R3, 0), asm.Neg.Imm(asm.R3, 0), asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord),
-				}) {
-					want = append(want, fmt.Sprint(w))
+			if len(slots) > 0 {
+				cb := out.Main[i-4].Reference()
+				add := asm.StoreXAdd(asm.R10, asm.R3, asm.DWord)
+				add.Offset = slots[0]
+				hide := asm.Instructions{
+					// the first 8 bytes of the packet window, or what an atomic add leaves in the first slot
+					asm.LoadMem(asm.R1, asm.R10, bpfLoopCtxScratchStartSlot, asm.DWord),
+					asm.LoadMem(asm.R3, asm.R10, bpfLoopCtxScratchEndSlot, asm.DWord),
+					asm.Mov.Reg(asm.R2, asm.R1),
+					asm.Add.Imm(asm.R2, 8),
+					asm.JGT.Reg(asm.R2, asm.R3, cb+"_hide_short"),
+					asm.LoadMem(asm.R1, asm.R1, 0, asm.DWord),
+					asm.Ja.Label(cb + "_hide"),
+					asm.Mov.Imm(asm.R3, 0).WithSymbol(cb + "_hide_short"),
+					add,
+					asm.LoadMem(asm.R1, asm.R10, slots[0], asm.DWord),
+				}
+				for k, slot := range slots {
+					load := asm.LoadMem(asm.R3, asm.R10, slot, asm.DWord)
+					if k == 0 {
+						load = load.WithSymbol(cb + "_hide")
+					}
+					hide = append(hide, load, asm.Xor.Reg(asm.R3, asm.R1), asm.Xor.Reg(asm.R3, asm.R1), asm.StoreMem(asm.R10, slot, asm.R3, asm.DWord))
+				}
+				for _, w := range hide {
+					// Sprint leaves out the label an instruction carries.
+					want = append(want, fmt.Sprint(w.Symbol(), " ", w))
 				}
 			}
 			var have []string
 			for _, h := range out.Main[i-5-len(want) : i-5] {
-				have = append(have, fmt.Sprint(h))
+				have = append(have, fmt.Sprint(h.Symbol(), " ", h))
 			}
 			if !slices.Equal(have, want) {
 				t.Errorf("%s: before the call of %s:\n%s\nwant\n%s", tc.expr, out.Main[i-4].Reference(), strings.Join(have, "\n"), strings.Join(want, "\n"))

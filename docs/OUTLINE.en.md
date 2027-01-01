@@ -117,6 +117,7 @@ Use `--stat` in those cases. It counts matching calls and bytes in the kernel wi
 - [ADR 0001: zero-copy flush in the fast reader](docs/en/adr/0001-fast-reader-zero-copy-flush.md) | A zero-copy flush for the reader, and why it was rejected
 - [ADR 0002: optimal split-core width](docs/en/adr/0002-split-core-capture-optimal-width.md) | The decision on the parallel width of split-core capture
 - [ADR 0003: masking the bpf_loop cursor](docs/en/adr/0003-mask-bpf-loop-cursor.md) | Masking the `bpf_loop` cursor to satisfy the verifier
+- [ADR 0004: hiding loop-entry values](docs/en/adr/0004-hide-loop-entry-values.md) | Hiding the values a `bpf_loop` starts from to satisfy the verifier
 - [Kunai semantics decision log (D-NNN)](docs/en/spec/lean-decisions.md) | Decisions on semantics, and differences between the Lean spec and the Go implementation
 
 ### 2. Investigating high load
