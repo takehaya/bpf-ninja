@@ -25,16 +25,6 @@ import (
 
 const fdArrayChild = "SYSCALLHOOK_FDARRAY_CHILD"
 
-// setLoaderMode makes the processes started by the test load the program of
-// mode once. The verifier returns EAGAIN when a signal is pending, and the Go
-// runtime preempts goroutines with SIGURG, so that is turned off for them: a
-// second load would add a refusal to those the tests count.
-func setLoaderMode(t *testing.T, mode string) {
-	t.Helper()
-	t.Setenv(fdArrayChild, mode)
-	t.Setenv("GODEBUG", "asyncpreemptoff=1")
-}
-
 // TestBpfFdArray loads a lookup program with a raw BPF_PROG_LOAD that carries
 // fd_array = [map fd]: "plain" leaves the instructions alone and is hooked,
 // "cnt" also sets fd_array_cnt (6.14 and later), and "idx" names the map by
@@ -53,7 +43,7 @@ func TestBpfFdArray(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.mode, func(t *testing.T) {
-			setLoaderMode(t, tc.mode)
+			t.Setenv(fdArrayChild, tc.mode)
 			out, err := os.Create(filepath.Join(t.TempDir(), "loader.out"))
 			if err != nil {
 				t.Fatal(err)
@@ -87,7 +77,7 @@ func TestBpfFdArray(t *testing.T) {
 	}
 	// The same raw loader runs unsupervised.
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBpfFdArray$")
-	cmd.Env = append(os.Environ(), fdArrayChild+"=idx", "GODEBUG=asyncpreemptoff=1")
+	cmd.Env = append(os.Environ(), fdArrayChild+"=idx")
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "hook=false") {
 		t.Fatalf("baseline loader: %v\n%s", err, out)
 	}
@@ -113,7 +103,7 @@ func TestBpfLoaderLogSmall(t *testing.T) {
 		loadFdArrayProgram(t, mode)
 		return
 	}
-	setLoaderMode(t, "smalllog")
+	t.Setenv(fdArrayChild, "smalllog")
 	child := []string{os.Args[0], "-test.run=^TestBpfLoaderLogSmall$"}
 	plain, err := exec.Command(child[0], child[1:]...).CombinedOutput()
 	if err != nil {

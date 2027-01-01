@@ -25,6 +25,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// TestMain keeps Go's preemption signal away from the loaders the tests start.
+// The verifier returns EAGAIN when a signal is pending. A loader then loads
+// again, and the supervisor reports one more load than the tests expect, or it
+// calls bpf() itself and fails.
+func TestMain(m *testing.M) {
+	if err := os.Setenv("GODEBUG", "asyncpreemptoff=1"); err != nil {
+		panic(err)
+	}
+	m.Run()
+}
+
 func TestHookSummary(t *testing.T) {
 	pcs := func(pcs ...uint32) []inject.LookupSite {
 		sites := make([]inject.LookupSite, len(pcs))
