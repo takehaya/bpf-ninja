@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.41.0](https://github.com/takehaya/bpf-ninja/compare/v0.40.0...v0.41.0) (2027-01-01)
+
+
+### 🎉 Features
+
+* **kunai:** let MPLS follow a group that mixes MPLS with other protocols ([#505](https://github.com/takehaya/bpf-ninja/issues/505)) ([b83560b](https://github.com/takehaya/bpf-ninja/commit/b83560bac6b6e61e1153af3052a0558e4a3d8894))
+
+
+### 🔧 Miscellaneous Chores
+
+* **deps:** bump github.com/urfave/cli/v3 from 3.15.0 to 3.17.1 ([#459](https://github.com/takehaya/bpf-ninja/issues/459)) ([96f83a3](https://github.com/takehaya/bpf-ninja/commit/96f83a37a82ffda2a63a6d58465213910490b2c7))
+
 ## [0.40.0](https://github.com/takehaya/bpf-ninja/compare/v0.39.0...v0.40.0) (2027-01-01)
 
 
