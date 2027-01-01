@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.40.0](https://github.com/takehaya/bpf-ninja/compare/v0.39.0...v0.40.0) (2027-01-01)
+
+
+### 🎉 Features
+
+* **kunai:** more tunnel pairs, quoted packets in more ICMP errors, and the Geneve payload type ([#499](https://github.com/takehaya/bpf-ninja/issues/499)) ([409c83d](https://github.com/takehaya/bpf-ninja/commit/409c83d55522948f2b910c03b010624fd3c9bb84))
+
+
+### 🐛 Bug Fixes
+
+* **kunai:** load filters the kernel refused: several walks on Linux 6.18 and later, and a parent read in XDP native mode ([#502](https://github.com/takehaya/bpf-ninja/issues/502)) ([0e25eab](https://github.com/takehaya/bpf-ninja/commit/0e25eabd9f3a5e07e0457001a4319510477571d8))
+
+
+### 📝 Documentation
+
+* add 0.40.0 to the release history ([#504](https://github.com/takehaya/bpf-ninja/issues/504)) ([247a1d2](https://github.com/takehaya/bpf-ninja/commit/247a1d2aa35455b6a512e54aa5e5dfe1ebc9c5b4))
+
 ## [0.39.0](https://github.com/takehaya/bpf-ninja/compare/v0.38.0...v0.39.0) (2026-12-29)
 
 
