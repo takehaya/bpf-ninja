@@ -904,6 +904,29 @@ func TestResolveAlternationMixedNoCheckDispatch(t *testing.T) {
 	resolveOK(t, "eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4", nil)
 }
 
+func TestResolveMixedChainEndParents(t *testing.T) {
+	for _, prefix := range []string{"eth/(vlan|mpls)", "eth/ipv4/udp/(mpls|geneve)"} {
+		for _, q := range []string{"", "?", "*", "+", "{0,3}", "{2,6}"} {
+			expr := prefix + "/mpls" + q + "/ipv4"
+			p := resolveOK(t, expr, nil)
+			group, child := p.Layers[len(p.Layers)-3], p.Layers[len(p.Layers)-2]
+			d := child.Dispatch
+			if d == nil || !d.IsAltDiverged || len(d.AltConsts) != 2 {
+				t.Fatalf("%s: expected two member dispatches, got %+v", expr, d)
+			}
+			for i, parent := range group.Alternation {
+				c := d.AltConsts[i]
+				if c.Parent != parent.Spec.Name || (c.Type == vocab.DispatchNoCheck) != (parent.Spec == child.Spec) {
+					t.Errorf("%s: wrong edge under %s: %+v", expr, parent.Spec.Name, c)
+				}
+			}
+			if child.Absentable() && !child.NeedsRuntimeOffset {
+				t.Errorf("%s: missing presence slot for IPv4's parent dispatch", expr)
+			}
+		}
+	}
+}
+
 func TestResolveCaptureBasic(t *testing.T) {
 	p := resolveOK(t, "eth/ipv4/tcp[dport==443] capture headers+64", nil)
 	if len(p.Captures) != 1 {

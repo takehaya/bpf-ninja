@@ -9,8 +9,8 @@ import (
 // before layer `i` at run time, nearest first: the static predecessor
 // and, while that layer may match zero headers, the one before it. The
 // walk stops at an alternation group without listing it; altReached
-// reports that case (the group's members keep the static rule, so a
-// caller that needs every runtime parent has to refuse the shape).
+// reports that case. If all listed layers are absent, dispatch must
+// use the matched member of that group.
 func RuntimeParents(layers []*LayerInstance, i int) (parents []int, altReached bool) {
 	for j := i - 1; j >= 0; j-- {
 		prev := layers[j]

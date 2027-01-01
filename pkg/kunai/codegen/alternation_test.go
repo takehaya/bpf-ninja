@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cilium/ebpf/asm"
+
 	"github.com/takehaya/bpf-ninja/pkg/kunai/ir"
 	"github.com/takehaya/bpf-ninja/pkg/kunai/vocab"
 )
@@ -136,7 +138,7 @@ func TestGenAlternationRejectsFirstLayer(t *testing.T) {
 	}
 }
 
-func TestGenAlternationRejectsDivergedChainEndSelfEdge(t *testing.T) {
+func TestGenAlternationDivergedChainEndSelfEdge(t *testing.T) {
 	fooFromEth := &vocab.DispatchConst{
 		Type: vocab.DispatchField, Name: "FOO_ETH_ETHERTYPE",
 		Parent: "eth", FieldName: "ethertype", Bits: 16, Value: 0x88b5,
@@ -166,7 +168,7 @@ func TestGenAlternationRejectsDivergedChainEndSelfEdge(t *testing.T) {
 	barSpec := newSpecWithConsts(
 		"bar", "bar_h",
 		[]vocab.Field{
-			{Name: "pad", Bits: 8},
+			{Name: "pad", Bits: 16},
 			{Name: "nxt", Bits: 8},
 		},
 		*barFromEth,
@@ -221,11 +223,42 @@ func TestGenAlternationRejectsDivergedChainEndSelfEdge(t *testing.T) {
 				},
 			}
 			p := &ir.Program{Layers: []*ir.LayerInstance{eth, group, child}}
-			_, err := Gen(p, Capabilities{})
-			if !errors.Is(err, ErrNotImplemented) {
-				t.Fatalf("Gen(%s) err = %v; want ErrNotImplemented", tc.name, err)
+			out, err := Gen(p, Capabilities{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Both edges test nxt == 7. Only foo must first test s
+			// (the high bit of byte zero) against the same miss label.
+			member, ended := 0, false
+			for _, ins := range out.Main {
+				if ins.Reference() != dslReject {
+					continue
+				}
+				if ins.OpCode.JumpOp() == asm.JEq && ins.Constant == 0x80 {
+					ended = true
+				}
+				if ins.OpCode.JumpOp() == asm.JNE && ins.Constant == 7 {
+					if member >= len(tc.alts) {
+						t.Fatal("extra field check")
+					}
+					if ended != (tc.alts[member].Spec == fooSpec) {
+						t.Errorf("member %d: chain-end check before edge = %v", member, ended)
+					}
+					member++
+					ended = false
+				}
+			}
+			if member != len(tc.alts) {
+				t.Errorf("got %d field checks, want %d", member, len(tc.alts))
 			}
 		})
+	}
+
+	fooSpec.FlagTriggers = []vocab.FlagTrigger{{}}
+	self := &ir.LayerInstance{Spec: fooSpec}
+	_, err := genAltMemberDispatch(self, self, fooFromFoo, queriedOptions{}, true, false, dslReject)
+	if !errors.Is(err, ErrNotImplemented) || !strings.Contains(err.Error(), "variable-length") {
+		t.Fatalf("variable-length self edge: %v", err)
 	}
 }
 

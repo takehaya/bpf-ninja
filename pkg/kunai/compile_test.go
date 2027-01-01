@@ -3138,13 +3138,9 @@ func TestCompileSliceWindowInFilterMinPrefix(t *testing.T) {
 	}
 }
 
-// TestCompileAlternationMixedChainEndSelfEdgeRejected pins that a child
-// protocol with a CHAIN_END signal following a mixed alternation
-// (`root/(foo|bar)/foo`, `root/(bar|foo)/foo`, `root/(foo|bar)/(foo|bar)`)
-// is rejected with ErrNotImplemented even when both parents dispatch on
-// the same field value (`nxt == 7`) and selectAltParentDispatch marks
-// the child dispatch as IsAltDiverged.
-func TestCompileAlternationMixedChainEndSelfEdgeRejected(t *testing.T) {
+// Both parents use nxt == 7 at the same offset, but only foo checks
+// CHAIN_END. Keep the per-member dispatch even for identical field edges.
+func TestCompileAlternationMixedChainEndSelfEdge(t *testing.T) {
 	fsys := fstest.MapFS{
 		"vocab/root.p4": &fstest.MapFile{Data: []byte(`
 header root_h {
@@ -3184,10 +3180,16 @@ header bar_h {
 		"root/(foo|bar)/(foo|bar)",
 	} {
 		t.Run(expr, func(t *testing.T) {
-			_, err := CompileWithVocab(expr, v, codegen.Capabilities{})
-			if !errors.Is(err, codegen.ErrNotImplemented) {
-				t.Fatalf("CompileWithVocab(%q) err = %v; want codegen.ErrNotImplemented", expr, err)
+			out, err := CompileWithVocab(expr, v, codegen.Capabilities{})
+			if err != nil {
+				t.Fatalf("CompileWithVocab(%q): %v", expr, err)
 			}
+			for _, ins := range out.Main {
+				if strings.HasPrefix(ins.Symbol(), "dsl_altdisp_done_") {
+					return
+				}
+			}
+			t.Error("missing per-member dispatch for foo")
 		})
 	}
 }

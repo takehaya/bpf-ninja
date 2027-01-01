@@ -540,9 +540,10 @@ codegen が enforce する MVP 制約は次のとおりです。
 - header size は alt 間で異なっていても構いません。サイズが異なる場合、後続 layer の field 参照は実行時 offset 経由になります。
 - alt 後の layer は各 alt に対する dispatch const を持っている必要があります。VLAN/QinQ → IPv4 のように全 alt で揃っていれば単一チェックになります。IPv4/IPv6 → TCP のように検査が異なる場合や、片方が `NO_CHECK` の場合も、alt ごとの dispatch (diverged dispatch) として動きます。
 
-`mpls` のようにヘッダーのビットでスタックの終端を判定するプロトコルは、`mpls` と別の親が混じる alternation の直後には置けません。
-選択肢ごとにフィルタを分けてください。
-例えば、`eth/ipv4/udp/(geneve|mpls)/mpls+` は `eth/ipv4/udp/geneve/mpls+` と `eth/ipv4/udp/mpls/mpls+` に分けます。
+`eth/ipv4/udp/(geneve|mpls)/mpls+` で Geneve が一致した場合は、`protocol_type` が MPLS を示す必要があります。
+MPLS が一致した場合は、グループが最初のラベルを読み取ります。
+`+` はさらに 1 個以上のラベルを要求するため、最初のラベルが `s = 1` ならパケットを拒否します。
+`?` や `*` なら、そこでラベルの読み取りを終えます。
 
 alternation は親の dispatch が一致した最初の alt を採用します。その alt の predicate や bounds が失敗しても、次の alt を試しません。この規則は [Kunai 意味論の設計判断](../../spec/lean/DECISIONS.md) の D-004 で定めたもので、`dsl-types.md` の [E-Layer-Alt-First] にあたります。
 

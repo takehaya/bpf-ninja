@@ -114,10 +114,13 @@ func TestNotImplementedBoundaries(t *testing.T) {
 		// dsl-types.md 12: an optional outer tag compiles at tc, with
 		// predicates and reads; only a mandatory one is ErrVlanInMetadata.
 		{"tc-optional-vlan-read", "eth/vlan[tci == 100]?/ipv4/tcp where vlan.tci == 100", tchost.EntryCapabilities, "", "dsl-types.md 12"},
-		// dsl-limits.md 7.1: a chain-end self edge cannot mix with other
-		// alternation parents, while other checked/NO_CHECK mixes compile.
-		{"alt-chain-end-vlan-mpls", "eth/(vlan|mpls)/mpls+", nil, "mixes a self edge with other parents", "dsl-limits.md 7.1"},
-		{"alt-chain-end-geneve-mpls", "eth/ipv4/udp/(geneve|mpls)/mpls+", nil, "mixes a self edge with other parents", "dsl-limits.md 7.1"},
+		// A mixed group dispatches through the matched member, including
+		// the chain-end check on an MPLS self edge.
+		{"alt-chain-end-vlan-mpls", "eth/(vlan|mpls)/mpls+", nil, "", "dsl-limits.md 7.1"},
+		{"alt-chain-end-geneve-mpls", "eth/ipv4/udp/(geneve|mpls)/mpls+", nil, "", "dsl-limits.md 7.1"},
+		// Behind an optional layer of another protocol it may follow the
+		// group or that layer, and the two dispatch it differently.
+		{"alt-optional-then-mpls", "eth/(vlan|mpls)/ipv4?/mpls", nil, "may follow the alternation (vlan|mpls) or one of the optional layers after it", "dsl-limits.md 7.1"},
 		{"alt-mixed-nocheck-eth", "eth/ipv4/udp/(gre|vxlan)/eth", nil, "", "dsl-limits.md 7.1"},
 		{"alt-mixed-probe-ipv4", "eth/ipv4/udp/(geneve|mpls)/ipv4", nil, "", "dsl-limits.md 7.1"},
 		{"alt-same-proto-self-edge-opt", "eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4", nil, "", "dsl-limits.md 7.1"},

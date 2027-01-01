@@ -207,7 +207,7 @@ The limit values are in the table in [§7.1](dsl-limits.md#71-limits-and-errnoti
 | Gist of the message | Meaning |
 |---|---|
 | `alternation with N alts exceeds MVP cap 4` | The alternatives exceed `altCountCap`. |
-| `"mpls" after the alternation (vlan\|mpls) mixes a self edge with other parents` | A layer with a chain-end rule follows an alternation that mixes the same protocol with another parent. Write one filter per alternative. |
+| `"foo" follows a variable-length "foo"` | The cursor cannot locate the previous header's `CHAIN_END` field. A self edge that tests this field requires a fixed-length header. |
 | `{1,9} on "ipv4" unrolls to 9 parser machines, more than the 8 supported` | The repetition of a layer with a parser machine exceeds `staticMachineChainCap`. |
 | `parser machine P self-loop depth N exceeds cap M`, `multi-state self-loop depth N exceeds cap M` | The iterations of a parser machine loop exceed the limit. |
 | `callback "..." has N branch instructions (threshold 64)` | The branches of a bpf_loop callback exceed `callbackBranchThreshold`. |
