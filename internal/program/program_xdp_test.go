@@ -146,6 +146,12 @@ var (
 		"eth/nsh/mpls*/ipv6?",
 		"gre/mpls*/ipv4?/ipv6",
 		"geneve/mpls*/ipv4?/ipv6",
+		// The parent is a group that mixes MPLS with another protocol; its
+		// members share the constant entry.
+		"eth/(ipv4|mpls)/mpls*/ipv4",
+		"eth/(mpls|ipv4)/mpls{0,6}/ipv6",
+		"eth/(ipv6|mpls)/mpls*/ipv4",
+		"eth/(vlan|mpls)/mpls*/ipv4",
 		// Behind a variable-length layer without a loop only Linux 6.1 did.
 		"eth/ipv4/ipv4?/gre?",
 		"eth/ipv4/ipv6?/ipv4?/udp",

@@ -87,3 +87,38 @@ func TestMplsMixedSelfEdge(t *testing.T) {
 		r.MustMatch(t, packet(false, 16, 17, 18), q+" counts two more labels")
 	}
 }
+
+// Two adjacent mixed groups need field edges, which no bundled chain-end
+// protocol has under itself. The vocabulary is the one of
+// TestCompileAlternationMixedChainEndSelfEdge; the verdicts are the Lean
+// evaluator's for the same vocabulary.
+func TestMixedChainEndFieldSelfEdge(t *testing.T) {
+	r := NewWithVocab(t, "root/(foo|bar)/(foo|bar)", loadVocab(t, map[string]string{
+		"root": `header root_h { bit<8> proto; }`,
+		"foo": `
+const bit<8> KUNAI_FOO_ROOT_PROTO = 1;
+const bit<8> KUNAI_FOO_FOO_NXT = 7;
+const bit<8> KUNAI_FOO_BAR_NXT = 7;
+const bit<1> FOO_CHAIN_END_END = 1;
+header foo_h { bit<1> end; bit<7> pad; bit<8> nxt; }
+`,
+		"bar": `
+const bit<8> KUNAI_BAR_ROOT_PROTO = 2;
+const bit<8> KUNAI_BAR_FOO_NXT = 8;
+const bit<8> KUNAI_BAR_BAR_NXT = 8;
+header bar_h { bit<8> pad; bit<8> nxt; }
+`,
+	}))
+	// root.proto, then the first byte (foo.end is its high bit) and nxt of
+	// the first group's header; zeros fill the frame.
+	packet := func(proto, first, nxt byte) []byte {
+		return append([]byte{proto, first, nxt}, make([]byte, 15)...)
+	}
+	r.MustMatch(t, packet(1, 0x00, 7), "foo names foo")
+	r.MustReject(t, packet(1, 0x80, 7), "an ended foo cannot continue with foo")
+	r.MustMatch(t, packet(1, 0x80, 8), "an ended foo may continue with bar")
+	r.MustMatch(t, packet(2, 0x80, 7), "bar has no end bit")
+	r.MustMatch(t, packet(2, 0x00, 8), "bar names bar")
+	r.MustReject(t, packet(1, 0x00, 9), "foo names neither")
+	r.MustReject(t, packet(2, 0x00, 9), "bar names neither")
+}

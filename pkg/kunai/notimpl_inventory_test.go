@@ -118,6 +118,9 @@ func TestNotImplementedBoundaries(t *testing.T) {
 		// the chain-end check on an MPLS self edge.
 		{"alt-chain-end-vlan-mpls", "eth/(vlan|mpls)/mpls+", nil, "", "dsl-limits.md 7.1"},
 		{"alt-chain-end-geneve-mpls", "eth/ipv4/udp/(geneve|mpls)/mpls+", nil, "", "dsl-limits.md 7.1"},
+		// Behind an optional layer of another protocol it may follow the
+		// group or that layer, and the two dispatch it differently.
+		{"alt-optional-then-mpls", "eth/(vlan|mpls)/ipv4?/mpls", nil, "may follow the alternation (vlan|mpls) or one of the optional layers after it", "dsl-limits.md 7.1"},
 		{"alt-mixed-nocheck-eth", "eth/ipv4/udp/(gre|vxlan)/eth", nil, "", "dsl-limits.md 7.1"},
 		{"alt-mixed-probe-ipv4", "eth/ipv4/udp/(geneve|mpls)/ipv4", nil, "", "dsl-limits.md 7.1"},
 		{"alt-same-proto-self-edge-opt", "eth/(mpls[label == 100]|mpls[label == 200])/mpls?/ipv4", nil, "", "dsl-limits.md 7.1"},

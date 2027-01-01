@@ -3565,6 +3565,77 @@ vector edgeAltMplsFirst := {
   packet := eth 0x8847 ++ mpls 99 0 ++ tunnelMpls, expected := .reject,
   note := "D-004 commits to the first MPLS dispatch, even when its label predicate fails" }
 
+-- A where clause tells the group's label g from the continuation x.
+def altLabelledMplsL : List Layer :=
+  [P "eth", .alt [{ name := "vlan", label := some "v" }, { name := "mpls", label := some "g" }],
+   .proto { name := "mpls", label := some "x", quant := .opt }, P "ipv4"]
+def altWhereMember : Filter := { layers := altLabelledMplsL, cond := some (.arith (fld "g" "label") .eq (k 99)) }
+def altWhereNotNext : Filter := { layers := altLabelledMplsL, cond := some (.not (.arith (fld "x" "label") .eq (k 100))) }
+vector edgeAltMplsWhereMember := {
+  id := "edge-alt-mpls-where-member", ast := altWhereMember,
+  packet := eth 0x8847 ++ mpls 99 0 ++ tunnelMpls, expected := .accept [] }
+vector edgeAltMplsWhereMemberAbsent := {
+  id := "edge-alt-mpls-where-member-absent", ast := altWhereMember,
+  packet := eth 0x8100 ++ vlan 1 0x8847 ++ mpls 99 1 ++ probe4, expected := .reject,
+  note := "label 99 belongs to the continuation; the group matched vlan" }
+vector edgeAltMplsWhereNotNext := {
+  id := "edge-alt-mpls-where-not-next", ast := altWhereNotNext,
+  packet := eth 0x8847 ++ mpls 99 0 ++ tunnelMpls, expected := .reject }
+vector edgeAltMplsWhereNotNextAbsent := {
+  id := "edge-alt-mpls-where-not-next-absent", ast := altWhereNotNext,
+  packet := eth 0x8847 ++ tunnelMpls, expected := .accept [],
+  note := "label 100 belongs to the group; the atom on the absent continuation is false and negated" }
+
+-- IPv4 options move the cursor, so its protocol is read from the entry.
+def altIpv4MplsL : List Layer :=
+  [P "eth", .alt [{ name := "ipv4" }, { name := "mpls" }], Pq "mpls" .star, P "ipv4"]
+def altIpv4Opt (proto : Nat) : Packet :=
+  eth 0x0800 ++ ipv4 proto (ihl := 6) (options := [1, 1, 1, 0])
+vector edgeAltIpv4MplsPresent := {
+  id := "edge-alt-ipv4-mpls-present", ast := { layers := altIpv4MplsL },
+  packet := altIpv4Opt 137 ++ tunnelMpls, expected := .accept [] }
+vector edgeAltIpv4MplsAbsent := {
+  id := "edge-alt-ipv4-mpls-absent", ast := { layers := altIpv4MplsL },
+  packet := altIpv4Opt 4 ++ probe4, expected := .accept [] }
+vector edgeAltIpv4MplsWrong := {
+  id := "edge-alt-ipv4-mpls-wrong", ast := { layers := altIpv4MplsL },
+  packet := altIpv4Opt 41 ++ probe4, expected := .reject }
+vector edgeAltIpv4MplsEnded := {
+  id := "edge-alt-ipv4-mpls-ended", ast := { layers := altIpv4MplsL },
+  packet := eth 0x8847 ++ tunnelMpls, expected := .accept [] }
+
+def altThreeMplsL : List Layer :=
+  [P "eth", .alt [{ name := "vlan" }, { name := "mpls" }, { name := "ipv4" }], Pq "mpls" .plus, P "ipv4"]
+vector edgeAltThreeMplsVlan := {
+  id := "edge-alt-three-mpls-vlan", ast := { layers := altThreeMplsL },
+  packet := eth 0x8100 ++ vlan 1 0x8847 ++ tunnelMpls, expected := .accept [] }
+vector edgeAltThreeMplsContinue := {
+  id := "edge-alt-three-mpls-continue", ast := { layers := altThreeMplsL },
+  packet := eth 0x8847 ++ mpls 99 0 ++ tunnelMpls, expected := .accept [] }
+vector edgeAltThreeMplsEnded := {
+  id := "edge-alt-three-mpls-ended", ast := { layers := altThreeMplsL },
+  packet := eth 0x8847 ++ tunnelMpls, expected := .reject }
+vector edgeAltThreeMplsIpv4 := {
+  id := "edge-alt-three-mpls-ipv4", ast := { layers := altThreeMplsL },
+  packet := altIpv4Opt 137 ++ tunnelMpls, expected := .accept [] }
+vector edgeAltThreeMplsIpv4Miss := {
+  id := "edge-alt-three-mpls-ipv4-miss", ast := { layers := altThreeMplsL },
+  packet := altIpv4Opt 4 ++ tunnelMpls, expected := .reject }
+
+-- Each of two mixed groups dispatches through its own matched member.
+def altTwoGroupsMplsL : List Layer :=
+  [P "eth", .alt [{ name := "vlan" }, { name := "mpls" }], Pq "mpls" .opt, P "ipv4", P "udp",
+   .alt [{ name := "geneve" }, { name := "mpls" }], Pq "mpls" .plus, P "ipv4"]
+vector edgeAltTwoGroupsMplsSecond := {
+  id := "edge-alt-two-groups-mpls-second", ast := { layers := altTwoGroupsMplsL },
+  packet := eth 0x8100 ++ vlan 1 0x0800 ++ (tunnelUdp 6635 (mpls 99 0 ++ tunnelMpls)).drop 14, expected := .accept [] }
+vector edgeAltTwoGroupsMplsFirst := {
+  id := "edge-alt-two-groups-mpls-first", ast := { layers := altTwoGroupsMplsL },
+  packet := eth 0x8847 ++ mpls 98 1 ++ (tunnelGeneveOpt 0x8847 tunnelMpls).drop 14, expected := .accept [] }
+vector edgeAltTwoGroupsMplsEnded := {
+  id := "edge-alt-two-groups-mpls-ended", ast := { layers := altTwoGroupsMplsL },
+  packet := eth 0x8100 ++ vlan 1 0x0800 ++ (tunnelUdp 6635 tunnelMpls).drop 14, expected := .reject }
+
 vector edgeAltGeneveMplsIpv4Geneve := {
   id := "edge-alt-geneve-mpls-ipv4-geneve",
   ast := { layers := [P "eth", P "ipv4", P "udp", .alt [{ name := "geneve" }, { name := "mpls" }], P "ipv4"] },
@@ -3664,6 +3735,12 @@ def tunnelEdgeVectors : List Vector := [
   edgeAltGeneveMplsEnded, edgeAltGeneveMplsOpt, edgeAltGeneveMplsStar,
   edgeAltGeneveMplsMiss, edgeAltGeneveMplsAbsent, edgeAltGeneveMplsWrong,
   edgeAltMplsMandatory, edgeAltMplsRangeShort, edgeAltMplsRangeFull, edgeAltMplsFirst,
+  edgeAltMplsWhereMember, edgeAltMplsWhereMemberAbsent, edgeAltMplsWhereNotNext,
+  edgeAltMplsWhereNotNextAbsent, edgeAltIpv4MplsPresent, edgeAltIpv4MplsAbsent,
+  edgeAltIpv4MplsWrong, edgeAltIpv4MplsEnded, edgeAltThreeMplsVlan,
+  edgeAltThreeMplsContinue, edgeAltThreeMplsEnded, edgeAltThreeMplsIpv4,
+  edgeAltThreeMplsIpv4Miss, edgeAltTwoGroupsMplsSecond, edgeAltTwoGroupsMplsFirst,
+  edgeAltTwoGroupsMplsEnded,
   edgeAltGeneveMplsIpv4Geneve, edgeAltGeneveMplsIpv4Mpls, edgeAltGeneveMplsIpv4Miss,
   edgeGeneveEth, edgeGeneveEthMiss, edgeGeneveEthDirectIp,
   edgeAltVxlanGeneveEthVxlan, edgeAltVxlanGeneveEthGeneve, edgeAltVxlanGeneveEthMiss,

@@ -30,6 +30,9 @@ func TestCascadeReadsConstantEntry(t *testing.T) {
 		{"eth/ipv4?/mpls*/ipv4?/ipv6", 14, 9, asm.Byte, 2, 1},
 		{"eth/ipv4/ipv4?/gre?", 14, 9, asm.Byte, 1, 1},
 		{"gre/mpls*/ipv4?/ipv6", 0, 2, asm.Half, 2, 1},
+		// The members of a group share its entry.
+		{"eth/(ipv4|mpls)/mpls*/ipv4", 14, 9, asm.Byte, 1, 1},
+		{"eth/vlan/(mpls|ipv4)/mpls{0,6}/ipv6", 18, 9, asm.Byte, 1, 1},
 		{"eth/ipv4/tcp", 14, 9, asm.Byte, 0, 1},
 		// The absent edge of mpls* leaves before the loop: it may read the slot.
 		{"eth/ipv4/mpls*/ipv6", 14, 9, asm.Byte, 0, 2},
