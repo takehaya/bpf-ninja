@@ -3,6 +3,21 @@
 What changed for users in each release since 0.33.0, newest first.
 For earlier releases and the full list of commits, see [GitHub Releases](https://github.com/takehaya/bpf-ninja/releases).
 
+## 0.40.0 (2027-01-02)
+
+- More tunnels can be written as a filter. They are `geneve/nsh`, `geneve/mpls`, `nsh/nsh`, MPLS in IP (`ipv4/mpls`, `ipv6/mpls`, `srv6/mpls`, `ah/mpls`), MPLS in UDP (`udp/mpls`, port 6635) and GRE in UDP (`udp/gre`, port 4754). They were errors since 0.38.0.
+- A filter can read the packet quoted in more ICMP errors. For example, `eth/ipv4/icmp[type == TIME_EXCEEDED]/ipv4[dst == 192.0.2.1]` selects the replies to traceroute probes sent to 192.0.2.1. See [Packets quoted in ICMP errors](dsl-usage.md#packets-quoted-in-icmp-errors).
+- After a group such as `(vxlan|geneve)`, the next layer can be one that some members check and others do not, as in `udp/(vxlan|geneve)/eth`.
+- Filters that read several repeated layers or options load on Linux 6.18 and later. The kernel used to refuse some of them with `BPF program is too large`.
+- In XDP native mode, filters that can skip layers in the middle, such as `eth/nsh/mpls*/ipv4?/ipv6`, load on Linux 6.1 to 6.15.
+
+Changed behavior:
+
+- `geneve/eth` matches only Geneve packets whose protocol type says Ethernet (0x6558). It used to match Geneve packets that carry IPv4, IPv6, NSH or MPLS too. Packets from a sender that leaves the field 0 no longer match.
+- For the ICMP error types read now, a packet matches `eth/ipv4/icmp` or `eth/ipv6/icmp6` only when it holds at least 8 bytes from the start of the ICMP message. Shorter ones used to match.
+
+[All changes in 0.40.0](https://github.com/takehaya/bpf-ninja/releases/tag/v0.40.0)
+
 ## 0.39.0 (2026-12-30)
 
 - A filter can read the IP packet inside an ESP tunnel that does not encrypt (NULL encryption), as in `eth/ipv4/esp[spi == 0x1001]/ipv4/tcp`. `esp/ipv4` and `esp/ipv6` were errors in 0.38.0. Select the tunnel by its SPI, because without it some encrypted packets match by chance. See [ESP without encryption](dsl-usage.md#esp-without-encryption).
